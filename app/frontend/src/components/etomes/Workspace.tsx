@@ -408,7 +408,14 @@ export function Workspace({ appId, initialPrompt = '' }: Props) {
         ) : (
           <div className="flex min-h-0 flex-1 flex-col md:flex-row">
             <section className="flex h-[55%] min-h-0 flex-col border-b border-et-line-soft md:h-auto md:w-[320px] md:border-b-0 md:border-r lg:w-[340px] xl:w-[380px]">
-              <AgentTheater items={items} onRespond={respond} versionActions={versionActions} />
+              <AgentTheater
+                items={items}
+                onRespond={respond}
+                versionActions={versionActions}
+                onFollowup={(text) =>
+                  addContext({ kind: 'quote', label: `追问：${clip(text, 14)}`, content: text })
+                }
+              />
               <div className="shrink-0 px-3 pb-3 pt-2">
                 <ChatInput
                   variant="dock"

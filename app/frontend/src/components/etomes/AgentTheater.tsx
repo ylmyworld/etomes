@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   ArrowDown,
   ArrowUp,
+  ArrowUpRight,
   Check,
   ChevronDown,
   ChevronRight,
@@ -16,6 +17,7 @@ import {
   PenLine,
   Quote,
   Search,
+  Sparkles,
   ThumbsDown,
   ThumbsUp,
   Undo2,
@@ -450,7 +452,15 @@ function VersionCard({ meta, actions, query }: { meta: VersionMeta; actions: Ver
   );
 }
 
-function AgentTurn({ item, query }: { item: Extract<TimelineItem, { kind: 'agent' }>; query: string }) {
+function AgentTurn({
+  item,
+  query,
+  onFollowup,
+}: {
+  item: Extract<TimelineItem, { kind: 'agent' }>;
+  query: string;
+  onFollowup?: (text: string) => void;
+}) {
   const role = ROLES[item.role];
   const [stepsOpen, setStepsOpen] = useState(true);
   const [codeOpen, setCodeOpen] = useState(false);
@@ -527,6 +537,9 @@ function AgentTurn({ item, query }: { item: Extract<TimelineItem, { kind: 'agent
               ) : (
                 <p className="et-cursor text-et-subtle">正在思考</p>
               )}
+              {!item.streaming && item.content && onFollowup && (
+                <FollowupSuggestions brief={item.content} onPick={onFollowup} />
+              )}
             </div>
           ) : null
         ) : (
@@ -557,6 +570,52 @@ function AgentTurn({ item, query }: { item: Extract<TimelineItem, { kind: 'agent
             )}
           </div>
         )}
+      </div>
+    </div>
+  );
+}
+
+/** Follow-up prompts derived from the brief so users can drill down with one click. */
+const FOLLOWUP_RULES: { test: RegExp; question: string }[] = [
+  { test: /移动|响应式|手机/, question: '在手机上的布局和操作要怎么适配？' },
+  { test: /数据|列表|表格|统计/, question: '数据从哪里来、刷新页面后会保留吗？' },
+  { test: /登录|账号|用户/, question: '没有后端的情况下，用户数据怎么处理？' },
+  { test: /动画|过渡|交互/, question: '有哪些动效，会不会影响性能？' },
+  { test: /配色|主题|风格|视觉/, question: '配色和字号体系具体是怎么定的？' },
+  { test: /游戏|得分|关卡/, question: '失败和重新开始的规则是怎样的？' },
+];
+
+const BASE_FOLLOWUPS = [
+  '这个拆解里哪些是必须的、哪些可以先不做？',
+  '帮我把功能范围再缩小一些，先做最小可用版本',
+  '页面结构能再具体一点吗？',
+];
+
+function followupQuestions(brief: string): string[] {
+  const matched = FOLLOWUP_RULES.filter((r) => r.test.test(brief)).map((r) => r.question);
+  return [...new Set([...matched, ...BASE_FOLLOWUPS])].slice(0, 4);
+}
+
+function FollowupSuggestions({ brief, onPick }: { brief: string; onPick: (text: string) => void }) {
+  const questions = useMemo(() => followupQuestions(brief), [brief]);
+  return (
+    <div className="mt-2">
+      <p className="flex items-center gap-1 text-[11px] text-et-subtle">
+        <Sparkles className="h-3 w-3" />
+        你可能还想问
+      </p>
+      <div className="mt-1.5 flex flex-wrap gap-1.5">
+        {questions.map((q) => (
+          <button
+            key={q}
+            type="button"
+            onClick={() => onPick(q)}
+            className="inline-flex items-center gap-1 rounded-full border border-et-line bg-et-card px-2.5 py-1 text-left text-[11.5px] text-et-muted transition-colors hover:border-brand hover:text-et-fg"
+          >
+            {q}
+            <ArrowUpRight className="h-3 w-3 shrink-0 text-et-subtle" />
+          </button>
+        ))}
       </div>
     </div>
   );
@@ -693,9 +752,10 @@ interface Props {
   items: TimelineItem[];
   onRespond: (result: ConfirmResult) => void;
   versionActions: VersionActions;
+  onFollowup?: (text: string) => void;
 }
 
-export function AgentTheater({ items, onRespond, versionActions }: Props) {
+export function AgentTheater({ items, onRespond, versionActions, onFollowup }: Props) {
   const ref = useRef<HTMLDivElement>(null);
   const stickRef = useRef(true);
   const [searchOpen, setSearchOpen] = useState(false);
@@ -918,7 +978,7 @@ export function AgentTheater({ items, onRespond, versionActions }: Props) {
               node = <VersionCard meta={item.meta} actions={versionActions} query={hq} />;
               break;
             default:
-              node = <AgentTurn item={item} query={hq} />;
+              node = <AgentTurn item={item} query={hq} onFollowup={onFollowup} />;
           }
           return (
             <div
