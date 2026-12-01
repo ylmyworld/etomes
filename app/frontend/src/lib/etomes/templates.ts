@@ -1,4 +1,4 @@
-export type TemplateCategory = '落地页' | '游戏' | '工具' | '完整网站';
+export type TemplateCategory = '轻量样例' | '落地页' | '游戏' | '工具' | '完整网站';
 
 export interface TemplateItem {
   id: string;
@@ -9,9 +9,41 @@ export interface TemplateItem {
   prompt: string;
 }
 
-export const TEMPLATE_CATEGORIES: ('全部' | TemplateCategory)[] = ['全部', '落地页', '游戏', '工具', '完整网站'];
+export const TEMPLATE_CATEGORIES: ('全部' | TemplateCategory)[] = ['全部', '轻量样例', '落地页', '游戏', '工具', '完整网站'];
 
 export const TEMPLATES: TemplateItem[] = [
+  {
+    id: 'counter',
+    title: '计数器',
+    emoji: '➕',
+    category: '轻量样例',
+    summary: '单页计数器，加减与归零，适合快速试用。',
+    prompt: '做一个单页计数器：大号数字居中，加一、减一、归零三个按钮，数字不小于 0。',
+  },
+  {
+    id: 'tip',
+    title: '小费计算器',
+    emoji: '💰',
+    category: '轻量样例',
+    summary: '输入金额与比例，算出小费和总额。',
+    prompt: '做一个小费计算器：输入消费金额，选择 10%/15%/20% 小费比例和人数，实时显示小费、总额和每人应付。',
+  },
+  {
+    id: 'dice',
+    title: '骰子roll点',
+    emoji: '🎲',
+    category: '轻量样例',
+    summary: '点击投掷骰子，显示点数与最近记录。',
+    prompt: '做一个骰子投掷页：点击按钮随机出 1-6 点并用点阵显示，下方列出最近 10 次结果。',
+  },
+  {
+    id: 'bmi',
+    title: 'BMI 计算器',
+    emoji: '⚖️',
+    category: '轻量样例',
+    summary: '输入身高体重，给出 BMI 与健康区间。',
+    prompt: '做一个 BMI 计算器：输入身高（cm）和体重（kg），显示 BMI 数值和所属区间（偏瘦/正常/偏胖/肥胖），用颜色区分。',
+  },
   {
     id: 'coffee',
     title: '咖啡店菜单页',
@@ -86,4 +118,4 @@ export const TEMPLATES: TemplateItem[] = [
   },
 ];
 
-export const HERO_EXAMPLES = TEMPLATES.filter((t) => ['coffee', 'pomodoro', 'portfolio', 'mortgage'].includes(t.id));
+export const HERO_EXAMPLES = TEMPLATES.filter((t) => ['counter', 'tip', 'dice', 'bmi'].includes(t.id));
