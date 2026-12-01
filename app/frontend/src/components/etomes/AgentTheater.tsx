@@ -699,6 +699,7 @@ export function AgentTheater({ items, onRespond, versionActions }: Props) {
   const [query, setQuery] = useState('');
   const [active, setActive] = useState(0);
   const [flashId, setFlashId] = useState<string | null>(null);
+  const [atBottom, setAtBottom] = useState(true);
   const trimmed = query.trim();
 
   const results = useMemo(() => {
@@ -721,11 +722,20 @@ export function AgentTheater({ items, onRespond, versionActions }: Props) {
 
   useEffect(() => setActive(0), [trimmed]);
 
+  const scrollToLatest = () => {
+    const el = ref.current;
+    if (!el) return;
+    stickRef.current = true;
+    setAtBottom(true);
+    el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
+  };
+
   const jumpTo = (id: string) => {
     const container = ref.current;
     const target = container?.querySelector<HTMLElement>(`[data-item-id="${CSS.escape(id)}"]`);
     if (!container || !target) return;
     stickRef.current = false;
+    setAtBottom(false);
     target.scrollIntoView({ behavior: 'smooth', block: 'center' });
     setFlashId(id);
     window.setTimeout(() => setFlashId((cur) => (cur === id ? null : cur)), 1800);
@@ -840,7 +850,9 @@ export function AgentTheater({ items, onRespond, versionActions }: Props) {
         ref={ref}
         onScroll={(e) => {
           const el = e.currentTarget;
-          stickRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+          const bottom = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+          stickRef.current = bottom;
+          setAtBottom(bottom);
         }}
         className="min-h-0 flex-1 space-y-4 overflow-y-auto px-4 py-4"
       >
@@ -905,6 +917,18 @@ export function AgentTheater({ items, onRespond, versionActions }: Props) {
           );
         })}
       </div>
+
+      {!atBottom && items.length > 0 && (
+        <button
+          type="button"
+          onClick={scrollToLatest}
+          aria-label="回到最新"
+          className="absolute bottom-4 left-1/2 z-20 inline-flex -translate-x-1/2 items-center gap-1.5 rounded-full border border-et-line-strong bg-et-elev px-3 py-1.5 text-[12px] text-et-fg shadow-[0_4px_16px_rgba(0,0,0,0.3)] hover:bg-et-card"
+        >
+          <ArrowDown className="h-3.5 w-3.5" />
+          回到最新
+        </button>
+      )}
     </div>
   );
 }

@@ -13,6 +13,7 @@ last_updated: 2026-12-01T14:59:25Z
 |----|------|----------|--------|------|
 
 ## Progress Log
+- 对话面板滚动到历史位置时显示“回到最新”浮动按钮，一键滚回底部并恢复自动跟随；tsc/lint/build 通过
 - 历史版本：新增任意两版本行级差异对比（lib/etomes/diff.ts LCS + 折叠上下文，版本快照缓存）、搜索/来源/评价筛选；版本列表与差异行虚拟滚动（useVirtualRows），对话列表 content-visibility 优化；tsc/lint/build 通过
 - 新增历史版本记录弹窗（顶部“历史版本”入口，左列版本列表 + 右侧详情/预览/回退），usePipeline 导出 versions；“搜索历史”文案改为“搜索对话历史”；tsc/lint/build 通过
 - 输入框“+”菜单：添加文件/模式（计划默认、构建跳过 Mike 确认）/专家（3 个）/技能（响应式、本地持久化）/连接器（connectors 表，GitHub/Gitee 令牌校验、邮箱、飞书/钉钉 Webhook 并在新版本生成时通知）；tsc/lint/build 通过
