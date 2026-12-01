@@ -91,8 +91,16 @@ export type TimelineItem =
       failed?: boolean;
       steps: AgentStep[];
     }
+  | {
+      kind: 'confirm';
+      id: string;
+      status: 'pending' | 'accepted' | 'revised' | 'cancelled';
+      revision?: string;
+    }
   | { kind: 'error'; id: string; content: string }
   | { kind: 'usage'; id: string; usage: TokenUsage };
+
+export type ConfirmResult = { accepted: true; revision?: undefined } | { accepted: false; revision: string };
 
 export interface ProjectState {
   appId: number | null;

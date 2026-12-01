@@ -74,12 +74,20 @@ export function fallbackBrief(prompt: string): string {
   return `## 页面定位\n- ${prompt}\n\n## 目标用户与核心价值\n- 面向需要该功能的普通用户，提供直接可用的体验\n\n## 页面结构\n- 顶部标题区、核心功能区、底部说明\n\n## 视觉风格\n- 简洁现代，主色 #4f46e5，圆角卡片\n\n## 交互要求\n- 核心功能使用真实 React 状态完成\n\n## 约束与质量规则\n- 移动优先；不使用外部图片；内容具体，不使用占位文本`;
 }
 
-export function buildAlexNewMessages(prompt: string, brief: string, attachments: Attachment[]): ChatMsg[] {
+export function buildAlexNewMessages(
+  prompt: string,
+  brief: string,
+  attachments: Attachment[],
+  userRevised = false
+): ChatMsg[] {
+  const briefSection = userRevised
+    ? `【用户确认的需求（以此为准，与原始需求冲突时以这里为准）】\n${brief}`
+    : `【Mike 的产品 brief（已经用户确认）】\n${brief}`;
   return [
     { role: 'system', content: ALEX_SYSTEM },
     {
       role: 'user',
-      content: `【用户原始需求】\n${prompt}${attachmentBlock(attachments)}\n\n【Mike 的产品 brief】\n${brief}\n\n请按照规则输出完整工程。`,
+      content: `【用户原始需求】\n${prompt}${attachmentBlock(attachments)}\n\n${briefSection}\n\n请按照规则输出完整工程。`,
     },
   ];
 }

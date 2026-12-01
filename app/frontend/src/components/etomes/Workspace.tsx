@@ -56,7 +56,7 @@ interface Props {
 }
 
 export function Workspace({ appId, initialPrompt = '' }: Props) {
-  const { items, project, running, loading, loadError, run, stop, load } = usePipeline((id) => {
+  const { items, project, running, loading, loadError, awaitingConfirm, run, stop, load, respond } = usePipeline((id) => {
     window.history.replaceState(window.history.state, '', `/studio/${id}`);
   });
   const [tab, setTab] = useState<'preview' | 'code'>('preview');
@@ -218,7 +218,7 @@ export function Workspace({ appId, initialPrompt = '' }: Props) {
         ) : (
           <div className="flex min-h-0 flex-1 flex-col md:flex-row">
             <section className="flex h-[55%] min-h-0 flex-col border-b border-et-line-soft md:h-auto md:w-[320px] md:border-b-0 md:border-r lg:w-[340px] xl:w-[380px]">
-              <AgentTheater items={items} />
+              <AgentTheater items={items} onRespond={respond} />
               <div className="shrink-0 px-3 pb-3">
                 <ChatInput variant="dock" running={running} files={project.files} onSubmit={run} onStop={stop} />
               </div>
@@ -253,7 +253,9 @@ export function Workspace({ appId, initialPrompt = '' }: Props) {
                   </button>
                 )}
                 <div className="ml-auto truncate font-mono text-[11px] text-et-subtle">
-                  {running ? (
+                  {awaitingConfirm ? (
+                    <span className="text-mike">等待你确认需求拆解</span>
+                  ) : running ? (
                     <span className="inline-flex items-center gap-1.5 text-brand">
                       <Loader2 className="h-3 w-3 animate-spin" />
                       生成中
@@ -295,7 +297,11 @@ export function Workspace({ appId, initialPrompt = '' }: Props) {
                   )
                 ) : (
                   <div className="grid h-full place-items-center px-6 text-center text-[13px] text-et-subtle">
-                    {running ? 'Agent 正在工作，工程完成后会在这里实时预览…' : '还没有可预览的版本'}
+                    {awaitingConfirm
+                      ? '请在左侧确认 Mike 的需求拆解，确认后 Alex 开始编码'
+                      : running
+                        ? 'Agent 正在工作，工程完成后会在这里实时预览…'
+                        : '还没有可预览的版本'}
                   </div>
                 )}
               </div>

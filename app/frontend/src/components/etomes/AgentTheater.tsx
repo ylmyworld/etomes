@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { AlertTriangle, ChevronDown, ChevronRight, Code2, Loader2, Wrench } from 'lucide-react';
-import type { AgentRole, TimelineItem } from '@/lib/etomes/types';
+import { AlertTriangle, Check, ChevronDown, ChevronRight, Code2, Loader2, PenLine, Wrench } from 'lucide-react';
+import type { AgentRole, ConfirmResult, TimelineItem } from '@/lib/etomes/types';
 import { cn } from '@/lib/utils';
 
 const ROLES: Record<AgentRole, { name: string; title: string; color: string; bg: string }> = {
@@ -156,7 +156,102 @@ function AgentTurn({ item }: { item: Extract<TimelineItem, { kind: 'agent' }> })
   );
 }
 
-export function AgentTheater({ items }: { items: TimelineItem[] }) {
+function ConfirmCard({
+  item,
+  onRespond,
+}: {
+  item: Extract<TimelineItem, { kind: 'confirm' }>;
+  onRespond: (result: ConfirmResult) => void;
+}) {
+  const [editing, setEditing] = useState(false);
+  const [text, setText] = useState('');
+  const submitRevision = () => {
+    const revision = text.trim();
+    if (revision) onRespond({ accepted: false, revision });
+  };
+
+  if (item.status !== 'pending') {
+    const label =
+      item.status === 'accepted'
+        ? '已确认：符合需求'
+        : item.status === 'revised'
+          ? '不符合，已以你的输入为准'
+          : '已取消确认';
+    return (
+      <div className="rounded-xl border border-et-line bg-et-soft px-3 py-2 text-[12px] text-et-muted">
+        <div className="flex items-center gap-1.5">
+          {item.status === 'accepted' ? <Check className="h-3.5 w-3.5 text-alex" /> : <PenLine className="h-3.5 w-3.5 text-mike" />}
+          {label}
+        </div>
+        {item.revision && <p className="mt-1.5 whitespace-pre-wrap break-words text-et-fg">{item.revision}</p>}
+      </div>
+    );
+  }
+
+  return (
+    <div className="rounded-xl border border-mike/50 bg-mike/10 p-3">
+      <p className="text-[13px] font-medium text-et-fg">Mike 的拆解符合你的需求吗？</p>
+      <p className="mt-0.5 text-[12px] text-et-muted">符合则交给 Alex 开始编码；不符合请输入你的需求，将以你的输入为准。</p>
+      {!editing ? (
+        <div className="mt-2.5 flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={() => onRespond({ accepted: true })}
+            className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-brand px-3 text-[12.5px] font-medium text-white hover:opacity-90"
+          >
+            <Check className="h-3.5 w-3.5" />
+            符合，继续
+          </button>
+          <button
+            type="button"
+            onClick={() => setEditing(true)}
+            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-et-line-strong bg-et-card px-3 text-[12.5px] text-et-fg hover:bg-et-elev"
+          >
+            <PenLine className="h-3.5 w-3.5" />
+            不符合，我来输入
+          </button>
+        </div>
+      ) : (
+        <div className="mt-2.5">
+          <textarea
+            autoFocus
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                e.preventDefault();
+                submitRevision();
+              }
+            }}
+            rows={4}
+            placeholder="请描述你真正想要的需求，Alex 将以此为准…"
+            aria-label="输入修正后的需求"
+            className="w-full resize-none rounded-lg border border-et-line bg-et-card px-2.5 py-2 text-[13px] leading-5 text-et-fg outline-none placeholder:text-et-subtle focus:border-et-line-strong"
+          />
+          <div className="mt-2 flex gap-2">
+            <button
+              type="button"
+              onClick={submitRevision}
+              disabled={!text.trim()}
+              className="inline-flex h-8 items-center rounded-lg bg-brand px-3 text-[12.5px] font-medium text-white hover:opacity-90 disabled:opacity-40"
+            >
+              以我的输入为准，继续
+            </button>
+            <button
+              type="button"
+              onClick={() => setEditing(false)}
+              className="inline-flex h-8 items-center rounded-lg px-3 text-[12.5px] text-et-muted hover:bg-et-elev hover:text-et-fg"
+            >
+              返回
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function AgentTheater({ items, onRespond }: { items: TimelineItem[]; onRespond: (result: ConfirmResult) => void }) {
   const ref = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -189,6 +284,8 @@ export function AgentTheater({ items }: { items: TimelineItem[] }) {
                 {item.content}
               </div>
             );
+          case 'confirm':
+            return <ConfirmCard key={item.id} item={item} onRespond={onRespond} />;
           case 'error':
             return (
               <div key={item.id} className="flex gap-2 rounded-xl border border-danger/40 bg-danger/10 px-3 py-2 text-[12.5px] text-danger">

@@ -22,6 +22,7 @@ import {
   type AgentStep,
   type AppRecord,
   type AppVersion,
+  type ConfirmResult,
   type ProjectState,
   type RunRequest,
   type TimelineItem,
@@ -64,6 +65,7 @@ export function usePipeline(onCreated?: (appId: number) => void) {
   const projectRef = useRef(project);
   const runningRef = useRef(false);
   const abortRef = useRef<AbortController | null>(null);
+  const confirmRef = useRef<((result: ConfirmResult) => void) | null>(null);
   const onCreatedRef = useRef(onCreated);
   onCreatedRef.current = onCreated;
   projectRef.current = project;
@@ -78,6 +80,36 @@ export function usePipeline(onCreated?: (appId: number) => void) {
       setItems((prev) => prev.map((it) => (it.kind === 'agent' && it.id === id ? fn(it) : it))),
     []
   );
+
+  const patchConfirm = useCallback(
+    (id: string, data: Partial<Extract<TimelineItem, { kind: 'confirm' }>>) =>
+      setItems((prev) => prev.map((it) => (it.kind === 'confirm' && it.id === id ? { ...it, ...data } : it))),
+    []
+  );
+
+  /** Pause the pipeline until the user confirms or replaces Mike's brief. */
+  const waitForConfirm = useCallback(
+    (signal: AbortSignal) =>
+      new Promise<ConfirmResult>((resolve, reject) => {
+        const id = uid();
+        push({ kind: 'confirm', id, status: 'pending' });
+        const onAbort = () => {
+          confirmRef.current = null;
+          patchConfirm(id, { status: 'cancelled' });
+          reject(new AbortedError());
+        };
+        signal.addEventListener('abort', onAbort, { once: true });
+        confirmRef.current = (result) => {
+          signal.removeEventListener('abort', onAbort);
+          confirmRef.current = null;
+          patchConfirm(id, result.accepted ? { status: 'accepted' } : { status: 'revised', revision: result.revision });
+          resolve(result);
+        };
+      }),
+    [patchConfirm, push]
+  );
+
+  const respond = useCallback((result: ConfirmResult) => confirmRef.current?.(result), []);
 
   const addStep = useCallback(
     (id: string, step: Omit<AgentStep, 'id'>) =>
@@ -184,6 +216,7 @@ export function usePipeline(onCreated?: (appId: number) => void) {
       try {
         let brief = current.brief;
         let memory = '';
+        let userRevised = false;
 
         if (!isIterate) {
           activity('Mike 接手需求，开始拆解产品 brief');
@@ -217,7 +250,20 @@ export function usePipeline(onCreated?: (appId: number) => void) {
               steps: [...a.steps, { id: uid(), type: 'warning', text: `${errorMessage(error)}，改用简化 brief 继续` }],
             }));
           }
-          addStep(mike.id, { type: 'tool', text: 'delegate_to_alex', detail: '将产品 brief 交给 Alex 实现' });
+          activity('Mike 已完成需求拆解，等待你确认');
+          const decision = await waitForConfirm(signal);
+          if (decision.accepted) {
+            activity('你已确认拆解结果，交给 Alex 实现');
+          } else {
+            brief = decision.revision ?? brief;
+            userRevised = true;
+            activity('已采用你的输入，Alex 将以此为准');
+          }
+          addStep(mike.id, {
+            type: 'tool',
+            text: 'delegate_to_alex',
+            detail: userRevised ? '将用户确认的需求交给 Alex 实现' : '将产品 brief 交给 Alex 实现',
+          });
         } else {
           activity(`开始第 ${current.iteration + 1} 轮迭代`);
           if (references.length) activity(`重点引用文件：${references.join('、')}`);
@@ -238,7 +284,7 @@ export function usePipeline(onCreated?: (appId: number) => void) {
         const alex = startAgent('alex', isIterate ? '读取当前完整工程与修改要求' : '阅读 Mike 的产品 brief');
         const messages = isIterate
           ? buildAlexIterateMessages({ prompt, brief, attachments, memory, references, files: current.files })
-          : buildAlexNewMessages(prompt, brief ?? fallbackBrief(prompt), attachments);
+          : buildAlexNewMessages(prompt, brief ?? fallbackBrief(prompt), attachments, userRevised);
         let raw: string;
         try {
           const res = await streamChat({
@@ -308,10 +354,12 @@ export function usePipeline(onCreated?: (appId: number) => void) {
         setRunning(false);
       }
     },
-    [activity, addStep, patchAgent, push, startAgent]
+    [activity, addStep, patchAgent, push, startAgent, waitForConfirm]
   );
 
   const stop = useCallback(() => abortRef.current?.abort(), []);
 
-  return { items, project, running, loading, loadError, run, stop, load };
+  const awaitingConfirm = items.some((it) => it.kind === 'confirm' && it.status === 'pending');
+
+  return { items, project, running, loading, loadError, awaitingConfirm, run, stop, load, respond };
 }
