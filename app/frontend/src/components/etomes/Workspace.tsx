@@ -170,7 +170,7 @@ export function Workspace({ appId, initialPrompt = '' }: Props) {
           <div className="et-hero-glow flex min-h-0 flex-1 flex-col items-center overflow-y-auto px-5 pb-10 pt-[12vh]">
             <span className="inline-flex items-center gap-1.5 rounded-full border border-et-line bg-et-card px-3 py-1 text-[12px] text-et-muted">
               <Sparkles className="h-3.5 w-3.5 text-brand" />
-              多智能体协作 · Mike 拆解 / Alex 构建
+              多智能体协作
             </span>
             <h2 className="mt-6 text-center text-[32px] font-semibold leading-[1.18] tracking-[-0.02em] sm:text-[44px]">
               一个想法<span className="text-et-subtle">成就一个产品的诞生</span>
