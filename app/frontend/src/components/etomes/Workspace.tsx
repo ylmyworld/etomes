@@ -17,6 +17,7 @@ import {
 import { toast } from 'sonner';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { usePipeline } from '@/hooks/usePipeline';
+import { copyText } from '@/lib/etomes/clipboard';
 import { errorMessage, studioApi } from '@/lib/etomes/api';
 import { HERO_EXAMPLES } from '@/lib/etomes/templates';
 import type { AppVersion, PromptContext, TokenUsage, VersionMeta, VersionRating } from '@/lib/etomes/types';
@@ -278,11 +279,10 @@ export function Workspace({ appId, initialPrompt = '' }: Props) {
   const title = titleOverride && titleOverride.id === project.appId ? titleOverride.title : project.title;
 
   const share = async () => {
-    try {
-      await navigator.clipboard.writeText(publicUrl);
+    if (await copyText(publicUrl)) {
       setCopied(true);
       setTimeout(() => setCopied(false), 1500);
-    } catch {
+    } else {
       window.prompt('复制公开预览链接', publicUrl);
     }
   };

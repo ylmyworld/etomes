@@ -1,0 +1,39 @@
+{
+  "title": "version_feedbacks",
+  "type": "object",
+  "properties": {
+    "id": {
+      "type": "integer"
+    },
+    "app_id": {
+      "type": "integer"
+    },
+    "version_id": {
+      "type": "integer"
+    },
+    "category": {
+      "type": "string"
+    },
+    "content": {
+      "type": "string",
+      "format": "text"
+    },
+    "created_at": {
+      "type": "string",
+      "format": "date-time",
+      "read_only": true
+    },
+    "updated_at": {
+      "type": "string",
+      "format": "date-time",
+      "read_only": true
+    }
+  },
+  "required": [
+    "id",
+    "app_id",
+    "version_id",
+    "content"
+  ],
+  "create_only": false
+}

@@ -12,6 +12,7 @@ import {
   PanelLeft,
 } from 'lucide-react';
 import { toast } from 'sonner';
+import { copyText } from '@/lib/etomes/clipboard';
 import { downloadFile, exportZip } from '@/lib/etomes/files';
 import { highlightLine } from '@/lib/etomes/highlight';
 import type { ChangeSummary, FileChange, ProjectFile } from '@/lib/etomes/types';
@@ -73,12 +74,11 @@ export function CodeView({ title, files, changes }: Props) {
 
   const copy = async () => {
     if (!file) return;
-    try {
-      await navigator.clipboard.writeText(file.content);
+    if (await copyText(file.content)) {
       setCopied(true);
       setTimeout(() => setCopied(false), 1500);
-    } catch {
-      toast.error('复制失败，请检查浏览器剪贴板权限');
+    } else {
+      toast.error('复制失败，请手动选择文本复制');
     }
   };
 

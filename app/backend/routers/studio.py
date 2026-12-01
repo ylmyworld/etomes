@@ -16,6 +16,7 @@ from models.app_memory_summaries import AppMemorySummaries
 from models.app_versions import AppVersions
 from models.apps import Apps
 from models.folders import Folders
+from models.version_feedbacks import VersionFeedbacks
 from models.version_stats import VersionStats
 from services.studio_project import (
     ProjectError,
@@ -151,6 +152,7 @@ async def patch_app(app_id: int, body: AppPatch, db: AsyncSession = Depends(get_
 @router.delete("/apps/{app_id}")
 async def delete_app(app_id: int, db: AsyncSession = Depends(get_db)):
     await _get_app(db, app_id)
+    await db.execute(delete(VersionFeedbacks).where(VersionFeedbacks.app_id == app_id))
     await db.execute(delete(VersionStats).where(VersionStats.app_id == app_id))
     await db.execute(delete(AppVersions).where(AppVersions.app_id == app_id))
     await db.execute(delete(AppMemorySummaries).where(AppMemorySummaries.app_id == app_id))
@@ -287,6 +289,31 @@ async def rate_version(version_id: int, body: RatingRequest, db: AsyncSession = 
         stats.rating = body.rating
     await db.commit()
     return {"ok": True, "rating": body.rating}
+
+
+class FeedbackRequest(BaseModel):
+    category: Optional[str] = None
+    content: str
+
+
+@router.post("/versions/{version_id}/feedback")
+async def submit_feedback(version_id: int, body: FeedbackRequest, db: AsyncSession = Depends(get_db)):
+    content = body.content.strip()
+    if not content:
+        raise HTTPException(status_code=400, detail="反馈内容不能为空")
+    if len(content) > 2000:
+        raise HTTPException(status_code=400, detail="反馈内容不能超过 2000 字")
+    version = await db.get(AppVersions, version_id)
+    if version is None:
+        raise HTTPException(status_code=404, detail="版本不存在")
+    category = (body.category or "其他").strip()[:50] or "其他"
+    feedback = VersionFeedbacks(
+        app_id=version.app_id, version_id=version_id, category=category, content=content
+    )
+    db.add(feedback)
+    await db.commit()
+    await db.refresh(feedback)
+    return {"ok": True, "id": feedback.id}
 
 
 @router.post("/versions")

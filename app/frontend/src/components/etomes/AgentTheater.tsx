@@ -9,8 +9,8 @@ import {
   Code2,
   Copy,
   Eye,
-  Info,
   Loader2,
+  MessageSquareWarning,
   MoreHorizontal,
   PenLine,
   Quote,
@@ -26,11 +26,21 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
-  DropdownMenuLabel,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
+import { Button } from '@/components/ui/button';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import { studioApi } from '@/lib/etomes/api';
+import { copyText } from '@/lib/etomes/clipboard';
 import { fuzzyMatch, type MatchRange } from '@/lib/etomes/fuzzy';
 import type { AgentRole, ConfirmResult, TimelineItem, VersionMeta, VersionRating } from '@/lib/etomes/types';
 import { cn } from '@/lib/utils';
@@ -155,6 +165,8 @@ function IconAction({
 
 const SOURCE_LABEL: Record<string, string> = { restore: '回退', edit: '直接编辑' };
 
+const FEEDBACK_CATEGORIES = ['结果不符合需求', '代码有错误', '界面问题', '其他'];
+
 function VersionCard({ meta, actions, query }: { meta: VersionMeta; actions: VersionActions; query: string }) {
   const isLatest = meta.id === actions.latestVersionId;
   const viewing = meta.id === actions.viewingVersionId;
@@ -165,13 +177,39 @@ function VersionCard({ meta, actions, query }: { meta: VersionMeta; actions: Ver
     if (meta.changeStats) {
       lines.push(`变更：${meta.changeStats.files} 个文件 +${meta.changeStats.additions} −${meta.changeStats.deletions}`);
     }
+    if (await copyText(lines.join('\n'))) toast.success('已复制此对话');
+    else toast.error('复制失败，请手动选择文本复制');
+  };
+
+  const [feedbackOpen, setFeedbackOpen] = useState(false);
+  const [category, setCategory] = useState(FEEDBACK_CATEGORIES[0]);
+  const [content, setContent] = useState('');
+  const [sending, setSending] = useState(false);
+
+  const submitFeedback = async () => {
+    const text = content.trim();
+    if (!text) {
+      toast.error('请填写反馈内容');
+      return;
+    }
+    setSending(true);
     try {
-      await navigator.clipboard.writeText(lines.join('\n'));
-      toast.success('已复制此对话');
+      await studioApi(`/versions/${meta.id}/feedback`, 'POST', { category, content: text });
+      toast.success('感谢反馈', { description: '我们已收到你对此版本的意见' });
+      setFeedbackOpen(false);
+      setContent('');
+      setCategory(FEEDBACK_CATEGORIES[0]);
     } catch {
-      toast.error('复制失败，请检查浏览器剪贴板权限');
+      toast.error('提交失败，请稍后重试');
+    } finally {
+      setSending(false);
     }
   };
+
+  const tokenText =
+    meta.usage.totalTokens > 0
+      ? `${meta.usage.estimated ? '≈ ' : ''}${meta.usage.totalTokens.toLocaleString()} tokens`
+      : null;
 
   return (
     <div>
@@ -207,6 +245,7 @@ function VersionCard({ meta, actions, query }: { meta: VersionMeta; actions: Ver
               <span className="text-danger">−{meta.changeStats.deletions}</span>
             </span>
           )}
+          {tokenText && <span className="ml-auto font-mono text-et-subtle">{tokenText}</span>}
         </div>
       </div>
       <div className="mt-1 flex items-center gap-0.5">
@@ -238,33 +277,65 @@ function VersionCard({ meta, actions, query }: { meta: VersionMeta; actions: Ver
             </TooltipTrigger>
             <TooltipContent>更多</TooltipContent>
           </Tooltip>
-          <DropdownMenuContent align="start" className="w-56">
-            <DropdownMenuLabel className="flex items-center gap-1.5 text-[12px]">
-              <Info className="h-3.5 w-3.5" />
-              反馈
-            </DropdownMenuLabel>
-            <div className="space-y-1 px-2 pb-1.5 text-[12px]">
-              <div className="flex justify-between">
-                <span className="text-muted-foreground">工作时长</span>
-                <span className="font-mono">{formatDuration(meta.durationMs)}</span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-muted-foreground">消耗 tokens</span>
-                <span className="font-mono">
-                  {meta.usage.totalTokens > 0
-                    ? `${meta.usage.estimated ? '≈ ' : ''}${meta.usage.totalTokens.toLocaleString()}`
-                    : '0'}
-                </span>
-              </div>
+          <DropdownMenuContent align="start" className="w-48">
+            <div className="flex justify-between px-2 py-1.5 text-[12px]">
+              <span className="text-muted-foreground">工作时长</span>
+              <span className="font-mono">{formatDuration(meta.durationMs)}</span>
             </div>
             <DropdownMenuSeparator />
-            <DropdownMenuItem onSelect={() => actions.onQuote(meta)}>
-              <Quote className="mr-2 h-4 w-4" />
+            <DropdownMenuItem className="text-[12px]" onSelect={() => setFeedbackOpen(true)}>
+              <MessageSquareWarning className="mr-1.5 h-3 w-3" />
+              反馈
+            </DropdownMenuItem>
+            <DropdownMenuItem className="text-[12px]" onSelect={() => actions.onQuote(meta)}>
+              <Quote className="mr-1.5 h-3 w-3" />
               引用此对话
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
       </div>
+      <Dialog open={feedbackOpen} onOpenChange={(open) => !sending && setFeedbackOpen(open)}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>反馈版本 {meta.iteration}</DialogTitle>
+            <DialogDescription>告诉我们这个版本哪里不满意，帮助改进生成效果。</DialogDescription>
+          </DialogHeader>
+          <div className="flex flex-wrap gap-2">
+            {FEEDBACK_CATEGORIES.map((c) => (
+              <button
+                key={c}
+                type="button"
+                onClick={() => setCategory(c)}
+                className={cn(
+                  'rounded-full border px-3 py-1 text-[12px] transition-colors',
+                  category === c
+                    ? 'border-brand bg-brand/15 text-brand'
+                    : 'border-et-line text-et-muted hover:text-et-fg'
+                )}
+              >
+                {c}
+              </button>
+            ))}
+          </div>
+          <textarea
+            value={content}
+            onChange={(e) => setContent(e.target.value.slice(0, 2000))}
+            rows={5}
+            placeholder="请描述具体问题或建议…"
+            className="w-full resize-none rounded-md border border-et-line bg-transparent px-3 py-2 text-[13px] outline-none focus:border-brand"
+          />
+          <div className="text-right font-mono text-[11px] text-et-subtle">{content.length}/2000</div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setFeedbackOpen(false)} disabled={sending}>
+              取消
+            </Button>
+            <Button onClick={submitFeedback} disabled={sending || !content.trim()}>
+              {sending && <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />}
+              提交反馈
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
