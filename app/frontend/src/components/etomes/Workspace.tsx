@@ -6,6 +6,7 @@ import {
   Code2,
   ExternalLink,
   Eye,
+  History,
   Loader2,
   RotateCw,
   Share2,
@@ -27,6 +28,7 @@ import { AppSidebar, Logo } from './AppSidebar';
 import { ChatInput } from './ChatInput';
 import { CodeView } from './CodeView';
 import { PreviewFrame, type EditorEvent, type EditorMode } from './PreviewFrame';
+import { VersionHistoryDialog } from './VersionHistoryDialog';
 import { ThemeToggle } from './ThemeToggle';
 
 const MAX_HEAL_CHARS = 3000;
@@ -114,6 +116,7 @@ export function Workspace({ appId, initialPrompt = '' }: Props) {
   const {
     items,
     project,
+    versions,
     running,
     loading,
     loadError,
@@ -129,6 +132,7 @@ export function Workspace({ appId, initialPrompt = '' }: Props) {
     window.history.replaceState(window.history.state, '', `/studio/${id}`);
   });
   const [tab, setTab] = useState<'preview' | 'code'>('preview');
+  const [historyOpen, setHistoryOpen] = useState(false);
   const [copied, setCopied] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
   const [titleOverride, setTitleOverride] = useState<{ id: number; title: string } | null>(null);
@@ -313,6 +317,15 @@ export function Workspace({ appId, initialPrompt = '' }: Props) {
             <div className="ml-auto flex items-center gap-1 pr-1">
               <button
                 type="button"
+                onClick={() => setHistoryOpen(true)}
+                className="inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-[12px] text-et-muted hover:bg-et-elev hover:text-et-fg"
+              >
+                <History className="h-3.5 w-3.5" />
+                历史版本
+                {versions.length > 0 && <span className="font-mono text-[11px] text-et-subtle">{versions.length}</span>}
+              </button>
+              <button
+                type="button"
                 onClick={share}
                 className="inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-[12px] text-et-muted hover:bg-et-elev hover:text-et-fg"
               >
@@ -330,6 +343,17 @@ export function Workspace({ appId, initialPrompt = '' }: Props) {
             </div>
           )}
         </TopBarShell>
+
+        <VersionHistoryDialog
+          open={historyOpen}
+          onOpenChange={setHistoryOpen}
+          versions={versions}
+          currentVersionId={project.versionId}
+          viewingVersionId={isViewingHistory ? viewing!.meta.id : project.versionId}
+          busy={running}
+          onPreview={versionActions.onPreview}
+          onRestore={versionActions.onRestore}
+        />
 
         {!started ? (
           <div className="et-hero-glow flex min-h-0 flex-1 flex-col items-center overflow-y-auto px-5 pb-10 pt-[12vh]">

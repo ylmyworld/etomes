@@ -798,7 +798,7 @@ export function AgentTheater({ items, onRespond, versionActions }: Props) {
               className="ml-auto inline-flex h-7 items-center gap-1.5 rounded-md border border-et-line px-2 text-[12px] text-et-muted hover:bg-et-elev hover:text-et-fg"
             >
               <Search className="h-3.5 w-3.5" />
-              搜索历史
+              搜索对话历史
             </button>
           </>
         )}

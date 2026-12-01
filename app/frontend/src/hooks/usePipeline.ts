@@ -507,10 +507,12 @@ export function usePipeline(onCreated?: (appId: number) => void) {
   const stop = useCallback(() => abortRef.current?.abort(), []);
 
   const awaitingConfirm = items.some((it) => it.kind === 'confirm' && it.status === 'pending');
+  const versions = items.filter((it): it is Extract<TimelineItem, { kind: 'version' }> => it.kind === 'version').map((it) => it.meta);
 
   return {
     items,
     project,
+    versions,
     running,
     loading,
     loadError,
