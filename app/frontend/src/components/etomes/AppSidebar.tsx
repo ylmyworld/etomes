@@ -11,6 +11,8 @@ import {
   LayoutGrid,
   LayoutPanelLeft,
   MoreHorizontal,
+  PanelLeftClose,
+  PanelLeftOpen,
   Pencil,
   Plus,
   Star,
@@ -48,7 +50,16 @@ export function Logo() {
   );
 }
 
+const NAV_ITEMS = [
+  { to: '/', label: '首页', icon: Home },
+  { to: '/projects', label: '项目', icon: LayoutPanelLeft },
+  { to: '/templates', label: '模板库', icon: LayoutGrid },
+];
+
+const RAIL_KEY = 'etomes:sidebar-rail';
+
 export function AppSidebar({ activeAppId, className }: Props) {
+  const [rail, setRail] = useState(() => localStorage.getItem(RAIL_KEY) === '1');
   const [apps, setApps] = useState<AppRecord[]>([]);
   const [folders, setFolders] = useState<FolderRecord[]>([]);
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
@@ -76,6 +87,10 @@ export function AppSidebar({ activeAppId, className }: Props) {
   useEffect(() => {
     refresh();
   }, [refresh, location.pathname]);
+
+  useEffect(() => {
+    localStorage.setItem(RAIL_KEY, rail ? '1' : '0');
+  }, [rail]);
 
   useEffect(() => {
     window.addEventListener('etomes:apps-changed', refresh);
@@ -268,48 +283,92 @@ export function AppSidebar({ activeAppId, className }: Props) {
 
   const loose = apps.filter((a) => a.folderId === null);
   const empty = (text: string) => <p className="px-2.5 py-1 text-[12px] text-et-subtle">{text}</p>;
+  const isNavActive = (to: string) =>
+    to === '/' ? location.pathname === '/' && activeAppId === null : location.pathname === to;
+
+  if (rail) {
+    return (
+      <aside
+        className={cn('w-14 shrink-0 flex-col items-center border-r border-et-line-soft bg-et-soft', className)}
+      >
+        <div className="flex h-12 items-center justify-center">
+          <Link
+            to="/"
+            aria-label="Etomes 首页"
+            className="grid h-7 w-7 place-items-center rounded-lg bg-brand text-[13px] font-bold text-white"
+          >
+            E
+          </Link>
+        </div>
+        <button
+          type="button"
+          onClick={() => setRail(false)}
+          aria-label="展开侧边栏"
+          title="展开侧边栏"
+          className="grid h-8 w-8 place-items-center rounded-lg text-et-subtle hover:bg-et-card hover:text-et-fg"
+        >
+          <PanelLeftOpen className="h-4 w-4" />
+        </button>
+        <nav className="mt-1 flex flex-col items-center gap-1" aria-label="主导航">
+          {NAV_ITEMS.map(({ to, label, icon: Icon }) => (
+            <Link
+              key={to}
+              to={to}
+              aria-label={label}
+              title={label}
+              className={cn(
+                'grid h-8 w-8 place-items-center rounded-lg transition-colors',
+                isNavActive(to) ? 'bg-et-elev text-et-fg' : 'text-et-muted hover:bg-et-card hover:text-et-fg'
+              )}
+            >
+              <Icon className="h-4 w-4" />
+            </Link>
+          ))}
+        </nav>
+        <div className="min-h-0 flex-1" />
+        <div className="flex w-full justify-center border-t border-et-line-soft py-2.5">
+          <span
+            title="本地工作区 · 单机模式"
+            className="grid h-7 w-7 place-items-center rounded-full bg-et-elev text-et-muted"
+          >
+            <User className="h-3.5 w-3.5" />
+          </span>
+        </div>
+      </aside>
+    );
+  }
 
   return (
     <aside className={cn('w-[232px] shrink-0 flex-col border-r border-et-line-soft bg-et-soft', className)}>
       <div className="flex h-12 items-center px-3">
         <Logo />
+        <button
+          type="button"
+          onClick={() => setRail(true)}
+          aria-label="收起侧边栏"
+          title="收起侧边栏"
+          className="ml-auto grid h-7 w-7 place-items-center rounded-md text-et-subtle hover:bg-et-card hover:text-et-fg"
+        >
+          <PanelLeftClose className="h-4 w-4" />
+        </button>
       </div>
       <nav className="space-y-0.5 px-2" aria-label="主导航">
-        <Link
-          to="/"
-          className={cn(
-            'flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-[13px] transition-colors',
-            location.pathname === '/' && activeAppId === null
-              ? 'bg-et-elev text-et-fg'
-              : 'text-et-muted hover:bg-et-card hover:text-et-fg'
-          )}
-        >
-          <Home className="h-4 w-4" />
-          首页
-        </Link>
-        <Link
-          to="/projects"
-          className={cn(
-            'flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-[13px] transition-colors',
-            location.pathname === '/projects'
-              ? 'bg-et-elev text-et-fg'
-              : 'text-et-muted hover:bg-et-card hover:text-et-fg'
-          )}
-        >
-          <LayoutPanelLeft className="h-4 w-4" />
-          项目
-          {apps.length > 0 && <span className="ml-auto font-mono text-[11px] text-et-subtle">{apps.length}</span>}
-        </Link>
-        <Link
-          to="/templates"
-          className={cn(
-            'flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-[13px] transition-colors',
-            location.pathname === '/templates' ? 'bg-et-elev text-et-fg' : 'text-et-muted hover:bg-et-card hover:text-et-fg'
-          )}
-        >
-          <LayoutGrid className="h-4 w-4" />
-          模板库
-        </Link>
+        {NAV_ITEMS.map(({ to, label, icon: Icon }) => (
+          <Link
+            key={to}
+            to={to}
+            className={cn(
+              'flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-[13px] transition-colors',
+              isNavActive(to) ? 'bg-et-elev text-et-fg' : 'text-et-muted hover:bg-et-card hover:text-et-fg'
+            )}
+          >
+            <Icon className="h-4 w-4" />
+            {label}
+            {to === '/projects' && apps.length > 0 && (
+              <span className="ml-auto font-mono text-[11px] text-et-subtle">{apps.length}</span>
+            )}
+          </Link>
+        ))}
       </nav>
 
       <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-4">
