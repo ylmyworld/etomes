@@ -896,7 +896,7 @@ export function AgentTheater({ items, onRespond, versionActions }: Props) {
               key={item.id}
               data-item-id={item.id}
               className={cn(
-                'rounded-xl transition-shadow duration-300',
+                'rounded-xl transition-shadow duration-300 [contain-intrinsic-size:auto_160px] [content-visibility:auto]',
                 flashId === item.id && 'ring-2 ring-yellow-400 ring-offset-2 ring-offset-et-bg'
               )}
             >
