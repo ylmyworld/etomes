@@ -1,0 +1,66 @@
+{
+  "title": "app_versions",
+  "type": "object",
+  "properties": {
+    "id": {
+      "type": "integer"
+    },
+    "app_id": {
+      "type": "integer"
+    },
+    "html": {
+      "type": "string",
+      "format": "text"
+    },
+    "brief": {
+      "type": "string",
+      "format": "text"
+    },
+    "prompt": {
+      "type": "string",
+      "format": "text"
+    },
+    "iteration": {
+      "type": "integer"
+    },
+    "files": {
+      "type": "string",
+      "format": "text"
+    },
+    "changes": {
+      "type": "string",
+      "format": "text"
+    },
+    "prompt_tokens": {
+      "type": "integer"
+    },
+    "completion_tokens": {
+      "type": "integer"
+    },
+    "total_tokens": {
+      "type": "integer"
+    },
+    "tokens_estimated": {
+      "type": "boolean"
+    },
+    "created_at": {
+      "type": "string",
+      "format": "date-time",
+      "read_only": true
+    },
+    "updated_at": {
+      "type": "string",
+      "format": "date-time",
+      "read_only": true
+    }
+  },
+  "required": [
+    "id",
+    "app_id",
+    "html",
+    "prompt",
+    "iteration",
+    "files"
+  ],
+  "create_only": false
+}

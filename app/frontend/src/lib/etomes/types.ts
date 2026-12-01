@@ -1,0 +1,117 @@
+export interface ProjectFile {
+  path: string;
+  content: string;
+}
+
+export interface TokenUsage {
+  promptTokens: number;
+  completionTokens: number;
+  totalTokens: number;
+  estimated: boolean;
+}
+
+export type FileChangeStatus = 'added' | 'modified' | 'removed';
+export type DiffLineType = 'context' | 'add' | 'remove';
+
+export interface FileChange {
+  path: string;
+  status: FileChangeStatus;
+  additions: number;
+  deletions: number;
+  lines: { type: DiffLineType; content: string }[];
+  truncated?: boolean;
+}
+
+export interface ChangeSummary {
+  files: FileChange[];
+  additions: number;
+  deletions: number;
+}
+
+export interface AppVersion {
+  id: number;
+  appId: number;
+  html: string;
+  files: ProjectFile[];
+  brief: string | null;
+  prompt: string;
+  iteration: number;
+  createdAt: string;
+  usage?: TokenUsage;
+  changes?: ChangeSummary | null;
+}
+
+export interface AppRecord {
+  id: number;
+  title: string;
+  prompt: string;
+  favorite: boolean;
+  folderId: number | null;
+  latestIteration: number;
+  createdAt: string;
+  updatedAt: string;
+  latestVersion?: AppVersion | null;
+}
+
+export interface FolderRecord {
+  id: number;
+  name: string;
+  createdAt: string;
+}
+
+export interface Attachment {
+  name: string;
+  content: string;
+}
+
+export interface RunRequest {
+  prompt: string;
+  references?: string[];
+  attachments?: Attachment[];
+}
+
+export type AgentRole = 'mike' | 'alex';
+
+export interface AgentStep {
+  id: string;
+  type: 'activity' | 'tool' | 'warning';
+  text: string;
+  detail?: string;
+}
+
+export type TimelineItem =
+  | { kind: 'user'; id: string; content: string; references: string[]; attachments: string[] }
+  | { kind: 'activity'; id: string; content: string }
+  | {
+      kind: 'agent';
+      id: string;
+      role: AgentRole;
+      content: string;
+      streaming: boolean;
+      failed?: boolean;
+      steps: AgentStep[];
+    }
+  | { kind: 'error'; id: string; content: string }
+  | { kind: 'usage'; id: string; usage: TokenUsage };
+
+export interface ProjectState {
+  appId: number | null;
+  versionId: number | null;
+  iteration: number;
+  title: string;
+  brief: string | null;
+  files: ProjectFile[];
+  changes: ChangeSummary | null;
+  usage: TokenUsage | null;
+}
+
+export const EMPTY_PROJECT: ProjectState = {
+  appId: null,
+  versionId: null,
+  iteration: 0,
+  title: '',
+  brief: null,
+  files: [],
+  changes: null,
+  usage: null,
+};

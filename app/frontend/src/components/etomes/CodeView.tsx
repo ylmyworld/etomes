@@ -1,0 +1,275 @@
+import { useMemo, useState } from 'react';
+import {
+  Check,
+  ChevronDown,
+  ChevronRight,
+  Copy,
+  Download,
+  FileCode2,
+  Folder,
+  FolderOpen,
+  PackageOpen,
+  PanelLeft,
+} from 'lucide-react';
+import { toast } from 'sonner';
+import { downloadFile, exportZip } from '@/lib/etomes/files';
+import { highlightLine } from '@/lib/etomes/highlight';
+import type { ChangeSummary, FileChange, ProjectFile } from '@/lib/etomes/types';
+import { cn } from '@/lib/utils';
+
+interface TreeNode {
+  name: string;
+  path: string;
+  children?: TreeNode[];
+}
+
+function buildTree(files: ProjectFile[]): TreeNode[] {
+  const root: TreeNode = { name: '', path: '', children: [] };
+  for (const file of files) {
+    const parts = file.path.split('/');
+    let node = root;
+    parts.forEach((part, i) => {
+      const path = parts.slice(0, i + 1).join('/');
+      const isFile = i === parts.length - 1;
+      let child = node.children!.find((c) => c.name === part && !!c.children === !isFile);
+      if (!child) {
+        child = isFile ? { name: part, path } : { name: part, path, children: [] };
+        node.children!.push(child);
+      }
+      node = child;
+    });
+  }
+  const sort = (nodes: TreeNode[]): TreeNode[] =>
+    nodes
+      .map((n) => (n.children ? { ...n, children: sort(n.children) } : n))
+      .sort((a, b) => (!!b.children === !!a.children ? a.name.localeCompare(b.name) : b.children ? 1 : -1));
+  return sort(root.children!);
+}
+
+const STATUS: Record<FileChange['status'], { label: string; cls: string }> = {
+  added: { label: '新增', cls: 'text-alex' },
+  modified: { label: '修改', cls: 'text-mike' },
+  removed: { label: '删除', cls: 'text-danger' },
+};
+
+interface Props {
+  title: string;
+  files: ProjectFile[];
+  changes: ChangeSummary | null;
+}
+
+export function CodeView({ title, files, changes }: Props) {
+  const [mode, setMode] = useState<'files' | 'changes'>('files');
+  const [selected, setSelected] = useState<string>(() =>
+    files.some((f) => f.path === 'src/App.tsx') ? 'src/App.tsx' : files[0]?.path ?? ''
+  );
+  const [closedDirs, setClosedDirs] = useState<Set<string>>(new Set());
+  const [showTree, setShowTree] = useState(true);
+  const [copied, setCopied] = useState(false);
+  const [selectedChange, setSelectedChange] = useState(0);
+  const tree = useMemo(() => buildTree(files), [files]);
+  const file = files.find((f) => f.path === selected) ?? files[0];
+  const lines = useMemo(() => (file ? file.content.split('\n') : []), [file]);
+
+  const copy = async () => {
+    if (!file) return;
+    try {
+      await navigator.clipboard.writeText(file.content);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+    } catch {
+      toast.error('复制失败，请检查浏览器剪贴板权限');
+    }
+  };
+
+  const renderNode = (node: TreeNode, depth: number): React.ReactNode => {
+    if (node.children) {
+      const open = !closedDirs.has(node.path);
+      return (
+        <div key={node.path}>
+          <button
+            type="button"
+            onClick={() =>
+              setClosedDirs((prev) => {
+                const next = new Set(prev);
+                if (open) next.add(node.path);
+                else next.delete(node.path);
+                return next;
+              })
+            }
+            className="flex w-full items-center gap-1 rounded px-1.5 py-1 text-left text-[12px] text-et-muted hover:bg-et-elev"
+            style={{ paddingLeft: 6 + depth * 12 }}
+          >
+            {open ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
+            {open ? <FolderOpen className="h-3.5 w-3.5" /> : <Folder className="h-3.5 w-3.5" />}
+            {node.name}
+          </button>
+          {open && node.children.map((c) => renderNode(c, depth + 1))}
+        </div>
+      );
+    }
+    return (
+      <button
+        key={node.path}
+        type="button"
+        onClick={() => setSelected(node.path)}
+        className={cn(
+          'flex w-full items-center gap-1.5 truncate rounded px-1.5 py-1 text-left font-mono text-[12px]',
+          node.path === file?.path ? 'bg-brand/15 text-et-fg' : 'text-et-muted hover:bg-et-elev'
+        )}
+        style={{ paddingLeft: 20 + depth * 12 }}
+      >
+        <FileCode2 className="h-3.5 w-3.5 shrink-0" />
+        <span className="truncate">{node.name}</span>
+      </button>
+    );
+  };
+
+  const changeList = changes?.files ?? [];
+  const activeChange = changeList[Math.min(selectedChange, changeList.length - 1)];
+
+  return (
+    <div className="flex h-full min-h-0 flex-col bg-et-bg">
+      <div className="flex h-10 shrink-0 items-center gap-1 border-b border-et-line-soft px-2">
+        <button type="button" onClick={() => setShowTree((v) => !v)} aria-label="切换文件树" title="切换文件树" className="et-icon-btn">
+          <PanelLeft className="h-4 w-4" />
+        </button>
+        <div className="flex rounded-lg bg-et-soft p-0.5 text-[12px]">
+          {(['files', 'changes'] as const).map((m) => (
+            <button
+              key={m}
+              type="button"
+              onClick={() => setMode(m)}
+              className={cn('rounded-md px-2.5 py-1', mode === m ? 'bg-et-elev text-et-fg' : 'text-et-muted hover:text-et-fg')}
+            >
+              {m === 'files' ? '文件' : `变更${changeList.length ? ` ${changeList.length}` : ''}`}
+            </button>
+          ))}
+        </div>
+        <div className="flex-1" />
+        {mode === 'files' && file && (
+          <>
+            <span className="hidden font-mono text-[11px] text-et-subtle sm:inline">
+              {lines.length} 行 · {file.content.length.toLocaleString()} 字符
+            </span>
+            <button type="button" onClick={copy} aria-label="复制当前文件" title="复制当前文件" className="et-icon-btn">
+              {copied ? <Check className="h-4 w-4 text-alex" /> : <Copy className="h-4 w-4" />}
+            </button>
+            <button type="button" onClick={() => downloadFile(file)} aria-label="下载当前文件" title="下载当前文件" className="et-icon-btn">
+              <Download className="h-4 w-4" />
+            </button>
+          </>
+        )}
+        <button
+          type="button"
+          onClick={() => exportZip(title, files).catch(() => toast.error('导出失败'))}
+          className="ml-1 inline-flex h-8 items-center gap-1.5 rounded-lg border border-et-line px-2.5 text-[12px] text-et-fg hover:bg-et-elev"
+        >
+          <PackageOpen className="h-3.5 w-3.5" />
+          导出 ZIP
+        </button>
+      </div>
+
+      <div className="flex min-h-0 flex-1">
+        {showTree && (
+          <div className="hidden w-52 shrink-0 overflow-y-auto border-r border-et-line-soft p-1.5 sm:block">
+            {mode === 'files'
+              ? tree.map((n) => renderNode(n, 0))
+              : changeList.map((c, i) => (
+                  <button
+                    key={c.path}
+                    type="button"
+                    onClick={() => setSelectedChange(i)}
+                    className={cn(
+                      'flex w-full items-center gap-1.5 rounded px-1.5 py-1 text-left font-mono text-[11.5px]',
+                      c === activeChange ? 'bg-brand/15 text-et-fg' : 'text-et-muted hover:bg-et-elev'
+                    )}
+                  >
+                    <span className={cn('shrink-0 text-[10px]', STATUS[c.status].cls)}>{STATUS[c.status].label}</span>
+                    <span className="min-w-0 flex-1 truncate">{c.path}</span>
+                    <span className="shrink-0 text-[10px]">
+                      <span className="text-alex">+{c.additions}</span> <span className="text-danger">−{c.deletions}</span>
+                    </span>
+                  </button>
+                ))}
+          </div>
+        )}
+
+        <div className="min-w-0 flex-1 overflow-auto">
+          {mode === 'files' ? (
+            file ? (
+              <table className="w-full border-collapse font-mono text-[12.5px] leading-5">
+                <tbody>
+                  {lines.map((line, i) => (
+                    <tr key={i}>
+                      <td className="w-10 select-none pr-3 text-right align-top text-et-subtle">{i + 1}</td>
+                      <td className="whitespace-pre pr-6 text-et-fg">
+                        {highlightLine(line).map((t, j) => (
+                          <span key={j} className={t.cls}>
+                            {t.text}
+                          </span>
+                        ))}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            ) : (
+              <p className="p-6 text-[13px] text-et-subtle">暂无文件</p>
+            )
+          ) : !changes ? (
+            <p className="p-6 text-[13px] text-et-subtle">该版本没有变更记录</p>
+          ) : changeList.length === 0 ? (
+            <p className="p-6 text-[13px] text-et-subtle">本轮没有文件发生变化</p>
+          ) : (
+            <div>
+              <div className="sticky top-0 flex items-center gap-2 border-b border-et-line-soft bg-et-bg/95 px-3 py-2 text-[12px] backdrop-blur sm:hidden">
+                <select
+                  value={selectedChange}
+                  onChange={(e) => setSelectedChange(Number(e.target.value))}
+                  aria-label="选择变更文件"
+                  className="min-w-0 flex-1 rounded-md border border-et-line bg-et-card px-2 py-1 font-mono text-et-fg"
+                >
+                  {changeList.map((c, i) => (
+                    <option key={c.path} value={i}>
+                      {STATUS[c.status].label} {c.path}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              {activeChange && (
+                <>
+                  <div className="flex items-center gap-2 border-b border-et-line-soft px-3 py-2 font-mono text-[12px]">
+                    <span className={STATUS[activeChange.status].cls}>{STATUS[activeChange.status].label}</span>
+                    <span className="text-et-fg">{activeChange.path}</span>
+                    <span className="text-alex">+{activeChange.additions}</span>
+                    <span className="text-danger">−{activeChange.deletions}</span>
+                  </div>
+                  <div className="font-mono text-[12.5px] leading-5">
+                    {activeChange.lines.map((l, i) => (
+                      <div
+                        key={i}
+                        className={cn(
+                          'whitespace-pre px-3',
+                          l.type === 'add' && 'bg-alex/10 text-alex',
+                          l.type === 'remove' && 'bg-danger/10 text-danger',
+                          l.type === 'context' && 'text-et-muted'
+                        )}
+                      >
+                        <span className="mr-3 inline-block w-3 select-none">{l.type === 'add' ? '+' : l.type === 'remove' ? '−' : ' '}</span>
+                        {l.content}
+                      </div>
+                    ))}
+                    {activeChange.truncated && (
+                      <p className="px-3 py-2 text-[12px] text-et-subtle">差异过长，仅显示前 300 行</p>
+                    )}
+                  </div>
+                </>
+              )}
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

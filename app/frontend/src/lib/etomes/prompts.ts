@@ -1,0 +1,115 @@
+import type { Attachment, ProjectFile } from './types';
+import type { ChatMsg } from './llm';
+
+export const MIKE_SYSTEM = `你是 Mike，Etomes 团队的产品经理。请把用户的需求拆解成一份结构清晰、内容具体的产品 brief，交给工程师 Alex 直接实现。
+输出 Markdown，严格包含以下六个二级标题，顺序不变：
+## 页面定位
+## 目标用户与核心价值
+## 页面结构
+## 视觉风格
+## 交互要求
+## 约束与质量规则
+要求：
+- 使用中文，每节 2–5 条要点；写具体内容（真实文案示例、数据项、配色 HEX、布局方式），不要空话。
+- 交互必须基于真实的 React 状态，不允许只做静态展示。
+- “约束与质量规则”必须包含：移动优先、不使用外部图片（用 CSS / SVG / emoji 代替）、内容具体不使用占位文本。
+- 总长度不超过 700 字，不写代码。`;
+
+const ALEX_RULES = `【输出格式 — 必须严格遵守】
+只输出文件块，代码块之外不允许出现任何解释文字。每个文件写成：
+FILE: 相对路径
+\`\`\`语言
+完整文件内容
+\`\`\`
+
+【工程规则】
+1. 文件总数 10–16 个，必须包含：package.json、index.html、tsconfig.json、vite.config.ts、src/vite-env.d.ts、src/main.tsx、src/App.tsx、src/index.css。
+2. 其余文件只能放在 src/ 下（建议 src/components、src/pages、src/hooks、src/lib），扩展名只能是 .ts/.tsx/.css/.json，且必须被真实引用。
+3. package.json 请使用以下内容（可修改 name）：
+{"name":"etomes-app","private":true,"version":"0.1.0","type":"module","scripts":{"dev":"vite","build":"tsc --noEmit && vite build","preview":"vite preview"},"dependencies":{"react":"^18.3.1","react-dom":"^18.3.1"},"devDependencies":{"@types/react":"^18.3.3","@types/react-dom":"^18.3.0","@vitejs/plugin-react":"^4.3.1","typescript":"^5.5.4","vite":"^5.4.2"}}
+4. tsconfig.json 使用 strict、jsx react-jsx、moduleResolution bundler、noEmit、include ["src"]；vite.config.ts 使用 @vitejs/plugin-react；src/vite-env.d.ts 内容为 /// <reference types="vite/client" />。
+5. index.html 必须是完整的 HTML 文档，包含中文 <title>、<div id="root"></div>，以及 <script type="module" src="/src/main.tsx"></script>。
+6. src/main.tsx 使用 react-dom/client 的 createRoot，并以 import App from './App' 相对导入。
+7. 源码只允许导入 react、react-dom/client、react/jsx-runtime 以及项目内相对路径（含 .css）。禁止 @/ 别名、其他 npm 包、Node 内置模块、外部 JS/CSS CDN、生命周期脚本。
+8. 使用真实的 React 状态和交互；移动优先、响应式；不使用外部图片；文案内容具体；样式写在 CSS 文件中（可用 CSS 变量），不依赖 Tailwind。
+9. 代码必须能通过 TypeScript strict 检查，导出后执行 npm install && npm run build 可以成功。
+10. 控制总体篇幅：单个文件不超过 300 行，优先保证工程完整、可运行。`;
+
+export const ALEX_SYSTEM = `你是 Alex，Etomes 团队的资深前端工程师，负责把产品 brief 实现为完整、可维护、可独立运行的 React 18 + TypeScript + Vite 工程。\n\n${ALEX_RULES}`;
+
+const LANG: Record<string, string> = {
+  tsx: 'tsx',
+  ts: 'ts',
+  css: 'css',
+  json: 'json',
+  html: 'html',
+  md: 'md',
+};
+
+export function languageOf(path: string): string {
+  const ext = path.split('.').pop()?.toLowerCase() ?? '';
+  return LANG[ext] ?? 'text';
+}
+
+export function serializeFiles(files: ProjectFile[]): string {
+  return files.map((f) => `FILE: ${f.path}\n\`\`\`${languageOf(f.path)}\n${f.content}\n\`\`\``).join('\n\n');
+}
+
+function attachmentBlock(attachments: Attachment[]): string {
+  if (!attachments.length) return '';
+  return (
+    '\n\n【用户附件】\n' +
+    attachments.map((a) => `### ${a.name}\n\`\`\`\n${a.content}\n\`\`\``).join('\n\n')
+  );
+}
+
+export function buildMikeMessages(prompt: string, attachments: Attachment[]): ChatMsg[] {
+  return [
+    { role: 'system', content: MIKE_SYSTEM },
+    { role: 'user', content: `用户需求：\n${prompt}${attachmentBlock(attachments)}` },
+  ];
+}
+
+export function fallbackBrief(prompt: string): string {
+  return `## 页面定位\n- ${prompt}\n\n## 目标用户与核心价值\n- 面向需要该功能的普通用户，提供直接可用的体验\n\n## 页面结构\n- 顶部标题区、核心功能区、底部说明\n\n## 视觉风格\n- 简洁现代，主色 #4f46e5，圆角卡片\n\n## 交互要求\n- 核心功能使用真实 React 状态完成\n\n## 约束与质量规则\n- 移动优先；不使用外部图片；内容具体，不使用占位文本`;
+}
+
+export function buildAlexNewMessages(prompt: string, brief: string, attachments: Attachment[]): ChatMsg[] {
+  return [
+    { role: 'system', content: ALEX_SYSTEM },
+    {
+      role: 'user',
+      content: `【用户原始需求】\n${prompt}${attachmentBlock(attachments)}\n\n【Mike 的产品 brief】\n${brief}\n\n请按照规则输出完整工程。`,
+    },
+  ];
+}
+
+interface IterateInput {
+  prompt: string;
+  brief: string | null;
+  attachments: Attachment[];
+  memory: string;
+  references: string[];
+  files: ProjectFile[];
+}
+
+export function buildAlexIterateMessages(input: IterateInput): ChatMsg[] {
+  const sections = [
+    `【原始产品 brief】\n${input.brief || '（无）'}`,
+    `【本轮修改要求】\n${input.prompt}${attachmentBlock(input.attachments)}`,
+  ];
+  if (input.memory) {
+    sections.push(`【历史记忆（仅供参考；与当前代码冲突时以当前代码为准）】\n${input.memory}`);
+  }
+  if (input.references.length) {
+    sections.push(`【重点文件】请优先围绕以下文件定位和修改：\n${input.references.map((p) => `- ${p}`).join('\n')}`);
+  }
+  sections.push(`【当前完整工程】\n${serializeFiles(input.files)}`);
+  sections.push(
+    '【迭代要求】保留现有功能，不做无关重写；输出全部文件（包括未修改的文件）；不要推翻用户已确认的需求和偏好；不要把记忆内容写进代码注释；严格遵守 FILE 输出格式。'
+  );
+  return [
+    { role: 'system', content: ALEX_SYSTEM },
+    { role: 'user', content: sections.join('\n\n') },
+  ];
+}

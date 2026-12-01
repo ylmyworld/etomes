@@ -1,0 +1,308 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { AlertTriangle, Check, Code2, ExternalLink, Eye, Loader2, RotateCw, Share2, Sparkles } from 'lucide-react';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import { usePipeline } from '@/hooks/usePipeline';
+import { HERO_EXAMPLES } from '@/lib/etomes/templates';
+import type { TokenUsage } from '@/lib/etomes/types';
+import { cn } from '@/lib/utils';
+import { AgentTheater } from './AgentTheater';
+import { AppSidebar, Logo } from './AppSidebar';
+import { ChatInput } from './ChatInput';
+import { CodeView } from './CodeView';
+import { PreviewFrame } from './PreviewFrame';
+import { ThemeToggle } from './ThemeToggle';
+
+const MAX_HEAL_CHARS = 3000;
+
+function formatTokens(n: number): string {
+  return n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n);
+}
+
+function TokenBadge({ usage }: { usage: TokenUsage }) {
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <span className="cursor-default rounded-full border border-et-line px-2 py-0.5 font-mono text-[11px] text-et-muted">
+          {usage.estimated ? '≈ ' : ''}
+          {formatTokens(usage.totalTokens)} tokens
+        </span>
+      </TooltipTrigger>
+      <TooltipContent className="font-mono text-[11px]">
+        输入 {usage.promptTokens.toLocaleString()} · 输出 {usage.completionTokens.toLocaleString()}
+        {usage.estimated ? '（估算值）' : '（服务商统计）'}
+      </TooltipContent>
+    </Tooltip>
+  );
+}
+
+export function TopBarShell({ children }: { children?: React.ReactNode }) {
+  return (
+    <header className="flex h-12 shrink-0 items-center gap-2 border-b border-et-line-soft px-3">
+      <div className="md:hidden">
+        <Logo />
+      </div>
+      {children}
+      <div className="ml-auto flex items-center gap-1">
+        <ThemeToggle />
+      </div>
+    </header>
+  );
+}
+
+interface Props {
+  appId?: number;
+  initialPrompt?: string;
+}
+
+export function Workspace({ appId, initialPrompt = '' }: Props) {
+  const { items, project, running, loading, loadError, run, stop, load } = usePipeline((id) => {
+    window.history.replaceState(window.history.state, '', `/studio/${id}`);
+  });
+  const [tab, setTab] = useState<'preview' | 'code'>('preview');
+  const [copied, setCopied] = useState(false);
+  const [reloadKey, setReloadKey] = useState(0);
+  const [titleOverride, setTitleOverride] = useState<{ id: number; title: string } | null>(null);
+  const [previewError, setPreviewError] = useState<{ versionId: number; message: string; healing: boolean } | null>(null);
+  const healedRef = useRef<Set<number>>(new Set());
+  const pendingHealRef = useRef<{ versionId: number; message: string } | null>(null);
+  const runningRef = useRef(running);
+  runningRef.current = running;
+
+  useEffect(() => {
+    if (appId) load(appId);
+  }, [appId, load]);
+
+  useEffect(() => {
+    const onRename = (e: Event) => setTitleOverride((e as CustomEvent<{ id: number; title: string }>).detail);
+    window.addEventListener('etomes:app-renamed', onRename);
+    return () => window.removeEventListener('etomes:app-renamed', onRename);
+  }, []);
+
+  const triggerHeal = useCallback(
+    (versionId: number, message: string) => {
+      if (healedRef.current.has(versionId)) return;
+      healedRef.current.add(versionId);
+      setPreviewError({ versionId, message, healing: true });
+      run({
+        prompt: `预览出现以下错误，请定位原因并修复，然后重新输出完整工程：\n${message.slice(0, MAX_HEAL_CHARS)}`,
+      });
+    },
+    [run]
+  );
+
+  const handlePreviewError = useCallback(
+    (versionId: number, message: string) => {
+      setPreviewError((prev) => (prev?.versionId === versionId ? prev : { versionId, message, healing: false }));
+      if (healedRef.current.has(versionId)) return;
+      if (runningRef.current) {
+        pendingHealRef.current = { versionId, message };
+        return;
+      }
+      triggerHeal(versionId, message);
+    },
+    [triggerHeal]
+  );
+
+  useEffect(() => {
+    if (running) return;
+    const pending = pendingHealRef.current;
+    pendingHealRef.current = null;
+    if (pending && pending.versionId === project.versionId) triggerHeal(pending.versionId, pending.message);
+  }, [running, project.versionId, triggerHeal]);
+
+  const publicUrl = project.appId ? `${window.location.origin}/preview/${project.appId}` : '';
+  const title = titleOverride && titleOverride.id === project.appId ? titleOverride.title : project.title;
+
+  const share = async () => {
+    try {
+      await navigator.clipboard.writeText(publicUrl);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+    } catch {
+      window.prompt('复制公开预览链接', publicUrl);
+    }
+  };
+
+  const started = items.length > 0 || appId !== undefined;
+  const changes = project.changes;
+  const visibleError = previewError && previewError.versionId === project.versionId ? previewError : null;
+
+  return (
+    <div className="flex h-screen overflow-hidden bg-et-bg text-et-fg">
+      <AppSidebar activeAppId={project.appId} className="hidden md:flex" />
+      <main className="flex min-w-0 flex-1 flex-col">
+        <TopBarShell>
+          {started && (
+            <div className="flex min-w-0 items-center gap-2">
+              <h1 className="truncate text-[14px] font-medium">{title || (running ? '新应用生成中…' : '新应用')}</h1>
+              {project.iteration > 0 && (
+                <span className="shrink-0 rounded-full bg-brand/15 px-2 py-0.5 font-mono text-[11px] text-brand">
+                  v{project.iteration}
+                </span>
+              )}
+              {project.usage && <TokenBadge usage={project.usage} />}
+            </div>
+          )}
+          {project.appId && (
+            <div className="ml-auto flex items-center gap-1 pr-1">
+              <button
+                type="button"
+                onClick={share}
+                className="inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-[12px] text-et-muted hover:bg-et-elev hover:text-et-fg"
+              >
+                {copied ? <Check className="h-3.5 w-3.5 text-alex" /> : <Share2 className="h-3.5 w-3.5" />}
+                {copied ? '已复制' : '分享'}
+              </button>
+              <button
+                type="button"
+                onClick={() => window.open(publicUrl, '_blank', 'noopener')}
+                className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-brand px-3 text-[12px] font-medium text-white hover:opacity-90"
+              >
+                <ExternalLink className="h-3.5 w-3.5" />
+                发布
+              </button>
+            </div>
+          )}
+        </TopBarShell>
+
+        {!started ? (
+          <div className="et-hero-glow flex min-h-0 flex-1 flex-col items-center overflow-y-auto px-5 pb-10 pt-[12vh]">
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-et-line bg-et-card px-3 py-1 text-[12px] text-et-muted">
+              <Sparkles className="h-3.5 w-3.5 text-brand" />
+              多智能体协作 · Mike 拆解 / Alex 构建
+            </span>
+            <h2 className="mt-6 text-center text-[32px] font-semibold leading-[1.18] tracking-[-0.02em] sm:text-[44px]">
+              一个想法<span className="text-et-subtle">成就一个产品的诞生</span>
+            </h2>
+            <p className="mt-4 max-w-xl text-center text-[14px] leading-6 text-et-muted">
+              用一句话描述你的想法。产品经理 Mike 拆解需求，工程师 Alex 编写完整的 React + TypeScript 工程，右侧实时预览，并可以继续迭代。
+            </p>
+            <div className="mt-8 w-full max-w-[720px]">
+              <ChatInput variant="hero" running={running} initialValue={initialPrompt} onSubmit={run} onStop={stop} />
+            </div>
+            <div className="mt-5 flex max-w-[720px] flex-wrap justify-center gap-2">
+              {HERO_EXAMPLES.map((t) => (
+                <button
+                  key={t.id}
+                  type="button"
+                  disabled={running}
+                  onClick={() => run({ prompt: t.prompt })}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-et-line bg-et-card px-3 py-1.5 text-[12.5px] text-et-muted transition-colors hover:border-et-line-strong hover:text-et-fg disabled:opacity-40"
+                >
+                  <span>{t.emoji}</span>
+                  {t.title}
+                </button>
+              ))}
+              <Link to="/templates" className="inline-flex items-center rounded-full px-3 py-1.5 text-[12.5px] text-brand hover:underline">
+                浏览模板库 →
+              </Link>
+            </div>
+          </div>
+        ) : loading ? (
+          <div className="grid flex-1 place-items-center text-[13px] text-et-muted">
+            <span className="inline-flex items-center gap-2">
+              <Loader2 className="h-4 w-4 animate-spin" />
+              正在加载应用…
+            </span>
+          </div>
+        ) : loadError ? (
+          <div className="grid flex-1 place-items-center px-6 text-center">
+            <div>
+              <p className="text-[15px] font-medium">{loadError}</p>
+              <Link to="/" className="mt-3 inline-block text-[13px] text-brand hover:underline">
+                返回首页新建应用
+              </Link>
+            </div>
+          </div>
+        ) : (
+          <div className="flex min-h-0 flex-1 flex-col md:flex-row">
+            <section className="flex h-[55%] min-h-0 flex-col border-b border-et-line-soft md:h-auto md:w-[320px] md:border-b-0 md:border-r lg:w-[340px] xl:w-[380px]">
+              <AgentTheater items={items} />
+              <div className="shrink-0 px-3 pb-3">
+                <ChatInput variant="dock" running={running} files={project.files} onSubmit={run} onStop={stop} />
+              </div>
+            </section>
+
+            <section className="flex min-h-0 min-w-0 flex-1 flex-col">
+              <div className="flex h-10 shrink-0 items-center gap-2 border-b border-et-line-soft px-3">
+                <div className="flex rounded-lg bg-et-soft p-0.5 text-[12px]">
+                  {(
+                    [
+                      ['preview', '预览', Eye],
+                      ['code', '代码', Code2],
+                    ] as const
+                  ).map(([key, label, Icon]) => (
+                    <button
+                      key={key}
+                      type="button"
+                      onClick={() => setTab(key)}
+                      className={cn(
+                        'inline-flex items-center gap-1.5 rounded-md px-3 py-1',
+                        tab === key ? 'bg-et-elev text-et-fg' : 'text-et-muted hover:text-et-fg'
+                      )}
+                    >
+                      <Icon className="h-3.5 w-3.5" />
+                      {label}
+                    </button>
+                  ))}
+                </div>
+                {tab === 'preview' && project.versionId && (
+                  <button type="button" onClick={() => setReloadKey((k) => k + 1)} aria-label="刷新预览" title="刷新预览" className="et-icon-btn">
+                    <RotateCw className="h-3.5 w-3.5" />
+                  </button>
+                )}
+                <div className="ml-auto truncate font-mono text-[11px] text-et-subtle">
+                  {running ? (
+                    <span className="inline-flex items-center gap-1.5 text-brand">
+                      <Loader2 className="h-3 w-3 animate-spin" />
+                      生成中
+                    </span>
+                  ) : changes && changes.files.length > 0 ? (
+                    <span>
+                      {changes.files.length} 个文件变更 · <span className="text-alex">+{changes.additions}</span>{' '}
+                      <span className="text-danger">−{changes.deletions}</span>
+                    </span>
+                  ) : project.appId ? (
+                    `/preview/${project.appId}`
+                  ) : null}
+                </div>
+              </div>
+
+              {visibleError && (
+                <div className="flex shrink-0 items-start gap-2 border-b border-danger/30 bg-danger/10 px-3 py-2 text-[12px] text-danger">
+                  <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                  <span className="line-clamp-2 flex-1 whitespace-pre-wrap break-all">{visibleError.message}</span>
+                  <span className="shrink-0 text-et-muted">
+                    {visibleError.healing || healedRef.current.has(visibleError.versionId)
+                      ? '已自动请求修复一次'
+                      : '生成结束后将自动修复'}
+                  </span>
+                </div>
+              )}
+
+              <div className="min-h-0 flex-1">
+                {project.versionId ? (
+                  tab === 'preview' ? (
+                    <PreviewFrame
+                      versionId={project.versionId}
+                      files={project.files}
+                      reloadKey={reloadKey}
+                      onError={handlePreviewError}
+                    />
+                  ) : (
+                    <CodeView key={project.versionId} title={title} files={project.files} changes={changes} />
+                  )
+                ) : (
+                  <div className="grid h-full place-items-center px-6 text-center text-[13px] text-et-subtle">
+                    {running ? 'Agent 正在工作，工程完成后会在这里实时预览…' : '还没有可预览的版本'}
+                  </div>
+                )}
+              </div>
+            </section>
+          </div>
+        )}
+      </main>
+    </div>
+  );
+}

@@ -1,0 +1,181 @@
+@import url('https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@400;500&display=swap');
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root,
+  html[data-theme='dark'] {
+    --et-bg: 13 13 13;
+    --et-soft: 20 20 20;
+    --et-card: 26 26 26;
+    --et-elev: 33 33 33;
+    --et-line: 42 42 42;
+    --et-line-soft: 33 33 33;
+    --et-line-strong: 58 58 58;
+    --et-fg: 245 245 245;
+    --et-muted: 163 163 163;
+    --et-subtle: 111 111 111;
+    --et-code-kw: 196 181 253;
+    --et-code-str: 134 239 172;
+    --et-code-com: 115 115 115;
+    --et-code-num: 251 191 36;
+    --et-code-tag: 103 232 249;
+
+    --background: 0 0% 5%;
+    --foreground: 0 0% 96%;
+    --card: 0 0% 10%;
+    --card-foreground: 0 0% 96%;
+    --popover: 0 0% 13%;
+    --popover-foreground: 0 0% 96%;
+    --primary: 247 100% 71%;
+    --primary-foreground: 0 0% 100%;
+    --secondary: 0 0% 15%;
+    --secondary-foreground: 0 0% 96%;
+    --muted: 0 0% 13%;
+    --muted-foreground: 0 0% 64%;
+    --accent: 0 0% 16%;
+    --accent-foreground: 0 0% 96%;
+    --destructive: 0 84% 60%;
+    --destructive-foreground: 0 0% 100%;
+    --border: 0 0% 16%;
+    --input: 0 0% 20%;
+    --ring: 247 100% 71%;
+    --radius: 0.625rem;
+    color-scheme: dark;
+  }
+
+  html[data-theme='light'] {
+    --et-bg: 247 247 248;
+    --et-soft: 240 240 242;
+    --et-card: 255 255 255;
+    --et-elev: 244 244 245;
+    --et-line: 228 228 231;
+    --et-line-soft: 236 236 238;
+    --et-line-strong: 212 212 216;
+    --et-fg: 24 24 27;
+    --et-muted: 82 82 91;
+    --et-subtle: 161 161 170;
+    --et-code-kw: 109 40 217;
+    --et-code-str: 21 128 61;
+    --et-code-com: 161 161 170;
+    --et-code-num: 180 83 9;
+    --et-code-tag: 14 116 144;
+
+    --background: 240 9% 97%;
+    --foreground: 240 6% 10%;
+    --card: 0 0% 100%;
+    --card-foreground: 240 6% 10%;
+    --popover: 0 0% 100%;
+    --popover-foreground: 240 6% 10%;
+    --primary: 247 100% 66%;
+    --primary-foreground: 0 0% 100%;
+    --secondary: 240 5% 94%;
+    --secondary-foreground: 240 6% 10%;
+    --muted: 240 5% 94%;
+    --muted-foreground: 240 4% 35%;
+    --accent: 240 5% 93%;
+    --accent-foreground: 240 6% 10%;
+    --destructive: 0 84% 55%;
+    --destructive-foreground: 0 0% 100%;
+    --border: 240 6% 90%;
+    --input: 240 6% 86%;
+    --ring: 247 100% 66%;
+    color-scheme: light;
+  }
+
+  * {
+    @apply border-border;
+  }
+
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+
+  body {
+    @apply bg-et-bg text-et-fg font-sans antialiased;
+    font-size: 14px;
+  }
+
+  *::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+  *::-webkit-scrollbar-thumb {
+    background: rgb(var(--et-line-strong));
+    border-radius: 999px;
+    border: 2px solid transparent;
+    background-clip: content-box;
+  }
+  *::-webkit-scrollbar-track {
+    background: transparent;
+  }
+}
+
+@layer components {
+  .et-cursor::after {
+    content: '';
+    display: inline-block;
+    width: 7px;
+    height: 1em;
+    margin-left: 2px;
+    vertical-align: -2px;
+    background: currentColor;
+    animation: et-blink 1s steps(2, start) infinite;
+  }
+  .et-icon-btn {
+    @apply inline-grid h-8 w-8 shrink-0 place-items-center rounded-lg text-et-muted transition-colors hover:bg-et-elev hover:text-et-fg disabled:pointer-events-none disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand;
+  }
+  .et-brief {
+    @apply text-[13px] leading-[21px] text-et-fg;
+  }
+  .et-brief h4 {
+    @apply mb-1 mt-3 text-[13px] font-semibold text-et-fg first:mt-0;
+  }
+  .et-brief p {
+    @apply my-1 text-et-muted;
+  }
+  .et-brief ul,
+  .et-brief ol {
+    @apply my-1 space-y-0.5 pl-4 text-et-muted;
+  }
+  .et-brief ul {
+    list-style: disc;
+  }
+  .et-brief ol {
+    list-style: decimal;
+  }
+  .et-brief strong {
+    @apply font-semibold text-et-fg;
+  }
+  .et-brief code {
+    @apply rounded bg-et-elev px-1 font-mono text-[12px];
+  }
+  .et-stream > div > :last-child::after {
+    content: '';
+    display: inline-block;
+    width: 7px;
+    height: 1em;
+    margin-left: 2px;
+    vertical-align: -2px;
+    background: currentColor;
+    animation: et-blink 1s steps(2, start) infinite;
+  }
+  .et-hero-glow {
+    background: radial-gradient(ellipse 60% 45% at 50% 30%, rgb(124 108 255 / 0.12), transparent 70%);
+  }
+  .tok-kw { color: rgb(var(--et-code-kw)); }
+  .tok-str { color: rgb(var(--et-code-str)); }
+  .tok-com { color: rgb(var(--et-code-com)); font-style: italic; }
+  .tok-num { color: rgb(var(--et-code-num)); }
+  .tok-tag { color: rgb(var(--et-code-tag)); }
+}
+
+@keyframes et-blink {
+  to {
+    visibility: hidden;
+  }
+}

@@ -1,0 +1,41 @@
+{
+  "title": "apps",
+  "type": "object",
+  "properties": {
+    "id": {
+      "type": "integer"
+    },
+    "title": {
+      "type": "string"
+    },
+    "prompt": {
+      "type": "string",
+      "format": "text"
+    },
+    "favorite": {
+      "type": "boolean"
+    },
+    "folder_id": {
+      "type": "integer"
+    },
+    "latest_iteration": {
+      "type": "integer"
+    },
+    "created_at": {
+      "type": "string",
+      "format": "date-time",
+      "read_only": true
+    },
+    "updated_at": {
+      "type": "string",
+      "format": "date-time",
+      "read_only": true
+    }
+  },
+  "required": [
+    "id",
+    "title",
+    "prompt"
+  ],
+  "create_only": false
+}

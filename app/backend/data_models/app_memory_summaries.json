@@ -1,0 +1,36 @@
+{
+  "title": "app_memory_summaries",
+  "type": "object",
+  "properties": {
+    "id": {
+      "type": "integer"
+    },
+    "app_id": {
+      "type": "integer"
+    },
+    "summary": {
+      "type": "string",
+      "format": "text"
+    },
+    "covered_iteration": {
+      "type": "integer"
+    },
+    "created_at": {
+      "type": "string",
+      "format": "date-time",
+      "read_only": true
+    },
+    "updated_at": {
+      "type": "string",
+      "format": "date-time",
+      "read_only": true
+    }
+  },
+  "required": [
+    "id",
+    "app_id",
+    "summary",
+    "covered_iteration"
+  ],
+  "create_only": false
+}
