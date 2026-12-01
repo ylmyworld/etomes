@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   ArrowUp,
   AtSign,
@@ -42,6 +42,27 @@ const ALLOWED_EXT = new Set(
 const MAX_ATTACHMENTS = 3;
 const MAX_FILE_BYTES = 512 * 1024;
 const MAX_CHARS = 12_000;
+const PREFS_KEY = 'etomes:input-prefs';
+
+interface InputPrefs {
+  mode: RunMode;
+  expert: string | null;
+  skills: string[];
+}
+
+/** Mode / expert / skills are shared by every input box so the choice survives page navigation. */
+function loadPrefs(): InputPrefs {
+  try {
+    const raw = JSON.parse(localStorage.getItem(PREFS_KEY) ?? '{}') as Partial<InputPrefs>;
+    return {
+      mode: raw.mode === 'build' ? 'build' : 'plan',
+      expert: EXPERTS.some((e) => e.id === raw.expert) ? (raw.expert as string) : null,
+      skills: Array.isArray(raw.skills) ? raw.skills.filter((s) => SKILLS.some((k) => k.id === s)) : [],
+    };
+  } catch {
+    return { mode: 'plan', expert: null, skills: [] };
+  }
+}
 
 interface Props {
   variant: 'hero' | 'dock';
@@ -70,9 +91,17 @@ export function ChatInput({
   const [references, setReferences] = useState<string[]>([]);
   const [attachments, setAttachments] = useState<Attachment[]>([]);
   const [error, setError] = useState<string | null>(null);
-  const [mode, setMode] = useState<RunMode>('plan');
-  const [expert, setExpert] = useState<string | null>(null);
-  const [skills, setSkills] = useState<string[]>([]);
+  const [mode, setMode] = useState<RunMode>(() => loadPrefs().mode);
+  const [expert, setExpert] = useState<string | null>(() => loadPrefs().expert);
+  const [skills, setSkills] = useState<string[]>(() => loadPrefs().skills);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(PREFS_KEY, JSON.stringify({ mode, expert, skills }));
+    } catch {
+      /* storage unavailable: keep in-memory selection */
+    }
+  }, [mode, expert, skills]);
   const [connectorsOpen, setConnectorsOpen] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
   const hero = variant === 'hero';

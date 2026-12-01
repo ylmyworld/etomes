@@ -13,6 +13,7 @@ last_updated: 2026-12-01T14:59:25Z
 |----|------|----------|--------|------|
 
 ## Progress Log
+- 修复首页选“构建”进入工作台后变回“计划”：模式/专家/技能存入 localStorage（etomes:input-prefs）在所有输入框共享；tsc/lint/build 通过
 - AI 余额不足单独识别为 BalanceError：不再退化成简化 brief，直接中止本轮并在错误气泡里显示“去充值 Cloud & AI 钱包”跳转按钮；tsc/lint/build 通过
 - 构建模式彻底不走 Mike：新增 buildAlexBuildMessages，需求直接交给 Alex（不生成也不使用 brief）；tsc/lint/build 通过
 - 对话面板滚动到历史位置时显示“回到最新”浮动按钮，一键滚回底部并恢复自动跟随；tsc/lint/build 通过
