@@ -9,6 +9,7 @@ import {
   Code2,
   Copy,
   Eye,
+  ExternalLink,
   Loader2,
   MessageSquareWarning,
   MoreHorizontal,
@@ -18,6 +19,7 @@ import {
   ThumbsDown,
   ThumbsUp,
   Undo2,
+  Wallet,
   Wrench,
   X,
 } from 'lucide-react';
@@ -42,6 +44,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { studioApi } from '@/lib/etomes/api';
 import { copyText } from '@/lib/etomes/clipboard';
+import { TOPUP_URL, isBalanceMessage } from '@/lib/etomes/llm';
 import { fuzzyMatch, type MatchRange } from '@/lib/etomes/fuzzy';
 import type { AgentRole, ConfirmResult, TimelineItem, VersionMeta, VersionRating } from '@/lib/etomes/types';
 import { cn } from '@/lib/utils';
@@ -891,9 +894,23 @@ export function AgentTheater({ items, onRespond, versionActions }: Props) {
               break;
             case 'error':
               node = (
-                <div className="flex gap-2 rounded-xl border border-danger/40 bg-danger/10 px-3 py-2 text-[12.5px] text-danger">
-                  <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
-                  <span className="whitespace-pre-wrap break-words">{item.content}</span>
+                <div className="flex flex-col gap-2 rounded-xl border border-danger/40 bg-danger/10 px-3 py-2 text-[12.5px] text-danger">
+                  <div className="flex gap-2">
+                    <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+                    <span className="whitespace-pre-wrap break-words">{item.content}</span>
+                  </div>
+                  {isBalanceMessage(item.content) && (
+                    <a
+                      href={TOPUP_URL}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex w-fit items-center gap-1.5 rounded-md bg-danger px-2.5 py-1 text-[12px] font-medium text-white hover:opacity-90"
+                    >
+                      <Wallet className="h-3.5 w-3.5" />
+                      去充值 Cloud &amp; AI 钱包
+                      <ExternalLink className="h-3 w-3" />
+                    </a>
+                  )}
                 </div>
               );
               break;

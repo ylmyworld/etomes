@@ -4,6 +4,7 @@ import {
   ALEX_MAX_TOKENS,
   ALEX_MODEL,
   AbortedError,
+  BalanceError,
   MIKE_MAX_TOKENS,
   MIKE_MODEL,
   TokenLimitError,
@@ -385,7 +386,7 @@ export function usePipeline(onCreated?: (appId: number) => void) {
             patchAgent(mike.id, (a) => ({ ...a, content: brief ?? '', streaming: false }));
           } catch (error) {
             mike.flush();
-            if (error instanceof AbortedError || error instanceof TokenLimitError) {
+            if (error instanceof AbortedError || error instanceof TokenLimitError || error instanceof BalanceError) {
               patchAgent(mike.id, (a) => ({ ...a, streaming: false, failed: true }));
               throw error;
             }

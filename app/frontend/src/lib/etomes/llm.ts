@@ -21,6 +21,21 @@ export class AbortedError extends Error {
   }
 }
 
+export const TOPUP_URL = 'https://atoms.dev/dashboard?settings=cloudAiBalance';
+
+/** AI wallet ran out of balance: the user must top up before AI calls can continue. */
+export class BalanceError extends Error {
+  constructor(agent: string) {
+    super(`${agent} 调用失败：AI 余额不足，请先充值 Cloud & AI 钱包后重试。`);
+    this.name = 'BalanceError';
+  }
+}
+
+export function isBalanceMessage(text: string): boolean {
+  const t = text.toLowerCase();
+  return t.includes('balance is insufficient') || t.includes('insufficient balance') || t.includes('余额不足');
+}
+
 export interface ChatMsg {
   role: 'system' | 'user' | 'assistant';
   content: string;
@@ -87,7 +102,10 @@ export function streamChat({ model, messages, maxTokens, agent, signal, onToken 
           if (settled) return;
           const text = chunk?.content ?? '';
           if (text.startsWith('[ERROR]')) {
-            finish(() => reject(new Error(`${agent} 调用失败：${text.replace('[ERROR]', '').trim()}`)));
+            const detail = text.replace('[ERROR]', '').trim();
+            finish(() =>
+              reject(isBalanceMessage(detail) ? new BalanceError(agent) : new Error(`${agent} 调用失败：${detail}`))
+            );
             return;
           }
           resetIdle();
@@ -104,8 +122,15 @@ export function streamChat({ model, messages, maxTokens, agent, signal, onToken 
             else resolve({ content, promptChars });
           });
         },
-        onError: (error) => finish(() => reject(new Error(`${agent} 调用失败：${error.message}`))),
+        onError: (error) =>
+          finish(() =>
+            reject(isBalanceMessage(error.message) ? new BalanceError(agent) : new Error(`${agent} 调用失败：${error.message}`))
+          ),
       })
-      .catch((error: Error) => finish(() => reject(new Error(`${agent} 调用失败：${error.message}`))));
+      .catch((error: Error) =>
+        finish(() =>
+          reject(isBalanceMessage(error.message) ? new BalanceError(agent) : new Error(`${agent} 调用失败：${error.message}`))
+        )
+      );
   });
 }
