@@ -12,10 +12,12 @@ import {
   streamChat,
 } from '@/lib/etomes/llm';
 import {
+  REVIEW_MAX_TOKENS,
   buildAlexBuildMessages,
   buildAlexIterateMessages,
   buildAlexNewMessages,
   buildMikeMessages,
+  buildReviewMessages,
   contextBlock,
   fallbackBrief,
 } from '@/lib/etomes/prompts';
@@ -307,6 +309,55 @@ export function usePipeline(onCreated?: (appId: number) => void) {
     [commitFiles, withBusy]
   );
 
+  /** Save user-edited files, then let Alex review whether the build is broken. */
+  const submitUserFiles = useCallback(
+    (files: ProjectFile[]) =>
+      withBusy(async () => {
+        const startedAt = Date.now();
+        const current = projectRef.current;
+        const changed = files.filter((f) => current.files.find((o) => o.path === f.path)?.content !== f.content);
+        if (!changed.length) return false;
+        const label = changed.map((f) => f.path).join('、');
+
+        push({ kind: 'user', id: uid(), content: `我手动修改了代码：${label}`, references: [], attachments: [] });
+        activity('正在校验你修改的工程…');
+        const ok = await commitFiles(files, `手动修改代码：${label}`, 'edit', startedAt);
+        if (!ok) {
+          activity('校验未通过，本次修改未保存');
+          return false;
+        }
+
+        const reviewer = startAgent('alex', `复核 ${changed.length} 个手动修改的文件`);
+        try {
+          const res = await streamChat({
+            model: ALEX_MODEL,
+            messages: buildReviewMessages(changed, files),
+            maxTokens: REVIEW_MAX_TOKENS,
+            agent: 'Alex',
+            signal: new AbortController().signal,
+            onToken: reviewer.add,
+          });
+          reviewer.flush();
+          patchAgent(reviewer.id, (a) => ({ ...a, content: res.content.trim(), streaming: false }));
+          addStep(reviewer.id, {
+            type: 'tool',
+            text: 'review_user_edit',
+            detail: `已复核 ${changed.length} 个文件的构建风险`,
+          });
+        } catch (error) {
+          reviewer.flush();
+          patchAgent(reviewer.id, (a) => ({
+            ...a,
+            streaming: false,
+            content: a.content || '复核未完成，请自行确认预览是否正常。',
+            steps: [...a.steps, { id: uid(), type: 'warning', text: `复核失败：${errorMessage(error)}` }],
+          }));
+        }
+        return true;
+      }, false),
+    [activity, addStep, commitFiles, patchAgent, push, startAgent, withBusy]
+  );
+
   const rate = useCallback(
     async (meta: VersionMeta, rating: VersionRating) => {
       const next = meta.rating === rating ? null : rating;
@@ -530,6 +581,7 @@ export function usePipeline(onCreated?: (appId: number) => void) {
     respond,
     restore,
     applyEdit,
+    submitUserFiles,
     rate,
   };
 }

@@ -8,8 +8,12 @@ import {
   FileCode2,
   Folder,
   FolderOpen,
+  Loader2,
   PackageOpen,
   PanelLeft,
+  Pencil,
+  Save,
+  X,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { copyText } from '@/lib/etomes/clipboard';
@@ -57,9 +61,12 @@ interface Props {
   title: string;
   files: ProjectFile[];
   changes: ChangeSummary | null;
+  /** Absent when the shown version is a read-only historical snapshot. */
+  onSubmitEdits?: (files: ProjectFile[]) => Promise<boolean>;
+  busy?: boolean;
 }
 
-export function CodeView({ title, files, changes }: Props) {
+export function CodeView({ title, files, changes, onSubmitEdits, busy = false }: Props) {
   const [mode, setMode] = useState<'files' | 'changes'>('files');
   const [selected, setSelected] = useState<string>(() =>
     files.some((f) => f.path === 'src/App.tsx') ? 'src/App.tsx' : files[0]?.path ?? ''
@@ -68,13 +75,42 @@ export function CodeView({ title, files, changes }: Props) {
   const [showTree, setShowTree] = useState(true);
   const [copied, setCopied] = useState(false);
   const [selectedChange, setSelectedChange] = useState(0);
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const [editing, setEditing] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
   const tree = useMemo(() => buildTree(files), [files]);
   const file = files.find((f) => f.path === selected) ?? files[0];
-  const lines = useMemo(() => (file ? file.content.split('\n') : []), [file]);
+  const draft = file ? drafts[file.path] : undefined;
+  const shownContent = draft ?? file?.content ?? '';
+  const lines = useMemo(() => shownContent.split('\n'), [shownContent]);
+  const dirtyPaths = useMemo(
+    () => Object.keys(drafts).filter((p) => drafts[p] !== files.find((f) => f.path === p)?.content),
+    [drafts, files]
+  );
+
+  const editable = Boolean(onSubmitEdits);
+
+  const setDraft = (path: string, content: string) => setDrafts((prev) => ({ ...prev, [path]: content }));
+
+  const discardEdits = () => {
+    setDrafts({});
+    setEditing(false);
+  };
+
+  const submitEdits = async () => {
+    if (!onSubmitEdits || !dirtyPaths.length) return;
+    setSubmitting(true);
+    try {
+      const next = files.map((f) => (drafts[f.path] !== undefined ? { ...f, content: drafts[f.path] } : f));
+      if (await onSubmitEdits(next)) discardEdits();
+    } finally {
+      setSubmitting(false);
+    }
+  };
 
   const copy = async () => {
     if (!file) return;
-    if (await copyText(file.content)) {
+    if (await copyText(shownContent)) {
       setCopied(true);
       setTimeout(() => setCopied(false), 1500);
     } else {
@@ -150,7 +186,7 @@ export function CodeView({ title, files, changes }: Props) {
         {mode === 'files' && file && (
           <>
             <span className="hidden font-mono text-[11px] text-et-subtle sm:inline">
-              {lines.length} 行 · {file.content.length.toLocaleString()} 字符
+              {lines.length} 行 · {shownContent.length.toLocaleString()} 字符
             </span>
             <button type="button" onClick={copy} aria-label="复制当前文件" title="复制当前文件" className="et-icon-btn">
               {copied ? <Check className="h-4 w-4 text-alex" /> : <Copy className="h-4 w-4" />}
@@ -158,6 +194,47 @@ export function CodeView({ title, files, changes }: Props) {
             <button type="button" onClick={() => downloadFile(file)} aria-label="下载当前文件" title="下载当前文件" className="et-icon-btn">
               <Download className="h-4 w-4" />
             </button>
+          </>
+        )}
+        {mode === 'files' && editable && (
+          <>
+            {dirtyPaths.length > 0 && (
+              <span className="hidden rounded-full bg-mike/15 px-2 text-[11px] text-mike sm:inline">
+                {dirtyPaths.length} 个文件已修改
+              </span>
+            )}
+            {editing ? (
+              <>
+                <button
+                  type="button"
+                  onClick={discardEdits}
+                  disabled={submitting}
+                  className="ml-1 inline-flex h-8 items-center gap-1.5 rounded-lg border border-et-line px-2.5 text-[12px] text-et-muted hover:text-et-fg disabled:opacity-50"
+                >
+                  <X className="h-3.5 w-3.5" />
+                  放弃修改
+                </button>
+                <button
+                  type="button"
+                  onClick={submitEdits}
+                  disabled={submitting || busy || dirtyPaths.length === 0}
+                  title="提交后由 Alex 校验构建是否有误"
+                  className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-brand px-2.5 text-[12px] font-medium text-white hover:opacity-90 disabled:opacity-40"
+                >
+                  {submitting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Save className="h-3.5 w-3.5" />}
+                  提交修改
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setEditing(true)}
+                className="ml-1 inline-flex h-8 items-center gap-1.5 rounded-lg border border-et-line px-2.5 text-[12px] text-et-fg hover:bg-et-elev"
+              >
+                <Pencil className="h-3.5 w-3.5" />
+                编辑代码
+              </button>
+            )}
           </>
         )}
         <button
@@ -198,6 +275,24 @@ export function CodeView({ title, files, changes }: Props) {
         <div className="min-w-0 flex-1 overflow-auto">
           {mode === 'files' ? (
             file ? (
+              editing ? (
+                <div className="flex h-full min-h-0 flex-col">
+                  <div className="flex items-center gap-2 border-b border-et-line-soft px-3 py-1.5 font-mono text-[11.5px] text-et-muted">
+                    <span className="truncate">{file.path}</span>
+                    {draft !== undefined && draft !== file.content && (
+                      <span className="shrink-0 rounded bg-mike/15 px-1.5 text-[10px] text-mike">已修改</span>
+                    )}
+                    <span className="ml-auto shrink-0 text-et-subtle">保存后由 Alex 校验构建</span>
+                  </div>
+                  <textarea
+                    value={shownContent}
+                    onChange={(e) => setDraft(file.path, e.target.value)}
+                    spellCheck={false}
+                    aria-label={`编辑 ${file.path}`}
+                    className="min-h-0 flex-1 resize-none bg-transparent px-3 py-2 font-mono text-[12.5px] leading-5 text-et-fg outline-none"
+                  />
+                </div>
+              ) : (
               <table className="w-full border-collapse font-mono text-[12.5px] leading-5">
                 <tbody>
                   {lines.map((line, i) => (
@@ -214,6 +309,7 @@ export function CodeView({ title, files, changes }: Props) {
                   ))}
                 </tbody>
               </table>
+              )
             ) : (
               <p className="p-6 text-[13px] text-et-subtle">暂无文件</p>
             )

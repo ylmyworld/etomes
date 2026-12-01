@@ -13,6 +13,7 @@ last_updated: 2026-12-01T14:59:25Z
 |----|------|----------|--------|------|
 
 ## Progress Log
+- 代码视图新增用户手动编辑：编辑代码/放弃修改/提交修改（仅当前版本可编辑），提交先走后端 validate_project 校验再落为 edit 版本，随后 Alex 以 buildReviewMessages 复核构建风险并在对话中给出结论；tsc/lint/build 通过
 - 项目自评与查缺补漏：补 README（功能矩阵/架构/设计取舍/运行与校验/已知限制）、项目页搜索+4 种排序、公开预览加标题栏与返回入口、应用被删除时工作台明确提示；tsc/lint/build 通过
 - 首页示例改为 4 个轻量低 token 样例（计数器/小费计算器/骰子/BMI），模板库新增“轻量样例”分类；tsc/lint/build 通过
 - 修复首页选“构建”进入工作台后变回“计划”：模式/专家/技能存入 localStorage（etomes:input-prefs）在所有输入框共享；tsc/lint/build 通过

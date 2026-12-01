@@ -127,6 +127,7 @@ export function Workspace({ appId, initialPrompt = '' }: Props) {
     respond,
     restore,
     applyEdit,
+    submitUserFiles,
     rate,
   } = usePipeline((id) => {
     window.history.replaceState(window.history.state, '', `/studio/${id}`);
@@ -547,7 +548,27 @@ export function Workspace({ appId, initialPrompt = '' }: Props) {
                       onEditorEvent={handleEditorEvent}
                     />
                   ) : (
-                    <CodeView key={shownVersionId} title={title} files={shownFiles} changes={changes} />
+                    <CodeView
+                      key={shownVersionId}
+                      title={title}
+                      files={shownFiles}
+                      changes={changes}
+                      busy={running}
+                      onSubmitEdits={
+                        isViewingHistory
+                          ? undefined
+                          : async (next) => {
+                              if (running) {
+                                toast.warning('正在生成中，请稍后再提交');
+                                return false;
+                              }
+                              const ok = await submitUserFiles(next);
+                              if (ok) toast.success('已保存为新版本，Alex 正在复核构建');
+                              else toast.error('提交未通过校验，请查看对话中的提示');
+                              return ok;
+                            }
+                      }
+                    />
                   )
                 ) : (
                   <div className="grid h-full place-items-center px-6 text-center text-[13px] text-et-subtle">

@@ -115,6 +115,38 @@ export function buildAlexBuildMessages(prompt: string, attachments: Attachment[]
   ];
 }
 
+export const REVIEW_MAX_TOKENS = 2048;
+
+const REVIEW_SYSTEM = `你是 Alex，Etomes 团队的资深前端工程师。用户手动修改了工程代码，请你复核这次修改是否会导致构建或运行失败。
+
+工程为 React 18 + TypeScript + Vite，入口是 src/main.tsx，挂载节点 id="root"，仅允许依赖 react 与 react-dom。
+
+请重点检查：
+1. 语法错误（括号/引号不闭合、JSX 标签未闭合、多余或缺失的逗号分号）
+2. 导入导出不匹配（引用了不存在的文件或导出名、默认导出与命名导出混用）
+3. TypeScript 类型明显不符、使用了未定义的变量或 Hook 用法违规
+4. 引入了工程不允许的第三方依赖
+5. 删除了其他文件仍在使用的导出
+
+输出要求（中文，不要输出代码块，不要重复粘贴代码）：
+- 第一行只写结论：\`构建检查通过\` 或 \`发现 N 处问题\`
+- 若有问题，按「文件路径 → 问题 → 建议改法」逐条列出，每条一行，最多 8 条
+- 若通过，用一句话说明你检查了哪些方面
+- 不要臆测未提供的文件内容`;
+
+export function buildReviewMessages(changed: ProjectFile[], allFiles: ProjectFile[]): ChatMsg[] {
+  const changedBlock = changed
+    .map((f) => `### ${f.path}\n\`\`\`\n${f.content.slice(0, 20_000)}\n\`\`\``)
+    .join('\n\n');
+  return [
+    { role: 'system', content: REVIEW_SYSTEM },
+    {
+      role: 'user',
+      content: `【工程文件清单】\n${allFiles.map((f) => f.path).join('\n')}\n\n【用户本次修改的文件】\n${changedBlock}\n\n请按要求复核这次修改。`,
+    },
+  ];
+}
+
 interface IterateInput {
   prompt: string;
   brief: string | null;
