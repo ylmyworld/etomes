@@ -18,6 +18,7 @@ import {
   fallbackBrief,
 } from '@/lib/etomes/prompts';
 import { applyTextEdit } from '@/lib/etomes/visualEdit';
+import { EXPERTS, SKILLS, presetBlock } from '@/lib/etomes/presets';
 import {
   EMPTY_PROJECT,
   type AgentRole,
@@ -338,7 +339,8 @@ export function usePipeline(onCreated?: (appId: number) => void) {
         ? [...new Set(req.references ?? [])].filter((p) => current.files.some((f) => f.path === p)).slice(0, 8)
         : [];
       const contexts = (req.contexts ?? []).slice(0, 5);
-      const aiPrompt = prompt + contextBlock(contexts);
+      const aiPrompt = prompt + contextBlock(contexts) + presetBlock(req.expert, req.skills ?? []);
+      const buildMode = req.mode === 'build';
 
       push({
         kind: 'user',
@@ -356,7 +358,15 @@ export function usePipeline(onCreated?: (appId: number) => void) {
         let memory = '';
         let userRevised = false;
 
-        if (!isIterate) {
+        const expertName = EXPERTS.find((e) => e.id === req.expert)?.name;
+        const skillNames = SKILLS.filter((s) => (req.skills ?? []).includes(s.id)).map((s) => s.name);
+        if (expertName) activity(`已启用专家：${expertName}`);
+        if (skillNames.length) activity(`已启用技能：${skillNames.join('、')}`);
+
+        if (!isIterate && buildMode) {
+          brief = fallbackBrief(prompt);
+          activity('构建模式：跳过需求拆解与确认，Alex 直接实现');
+        } else if (!isIterate) {
           activity('Mike 接手需求，开始拆解产品 brief');
           const mike = startAgent('mike', attachments.length ? `阅读需求与 ${attachments.length} 个附件` : '分析用户需求');
           try {

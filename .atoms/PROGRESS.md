@@ -13,6 +13,7 @@ last_updated: 2026-12-01T14:59:25Z
 |----|------|----------|--------|------|
 
 ## Progress Log
+- 输入框“+”菜单：添加文件/模式（计划默认、构建跳过 Mike 确认）/专家（3 个）/技能（响应式、本地持久化）/连接器（connectors 表，GitHub/Gitee 令牌校验、邮箱、飞书/钉钉 Webhook 并在新版本生成时通知）；tsc/lint/build 通过
 - 点踩改为弹出原因选择气泡（多选原因 + 可选补充说明，提交写入 version_feedbacks）；tsc/lint/build 通过
 - 左侧边栏新增折叠/展开（窄图标栏 + localStorage 记忆），导航项抽为 NAV_ITEMS；tsc/lint/build 与界面检查通过
 - 修复复制（兼容剪贴板回退）、tokens 移到版本卡片、反馈弹窗写入 version_feedbacks 表、引用项字号缩小；tsc/lint/build 通过

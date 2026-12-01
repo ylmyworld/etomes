@@ -1,9 +1,40 @@
 import { useRef, useState } from 'react';
-import { ArrowUp, AtSign, FileText, MousePointerClick, Paperclip, Quote, Square, X } from 'lucide-react';
+import {
+  ArrowUp,
+  AtSign,
+  Blocks,
+  FileText,
+  GraduationCap,
+  Hammer,
+  ListChecks,
+  MousePointerClick,
+  Paperclip,
+  Plug,
+  Plus,
+  Quote,
+  Sparkles,
+  Square,
+  X,
+} from 'lucide-react';
 import { toast } from 'sonner';
+import {
+  DropdownMenu,
+  DropdownMenuCheckboxItem,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuSeparator,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { EXPERTS, MODES, SKILLS, type RunMode } from '@/lib/etomes/presets';
 import type { Attachment, ProjectFile, PromptContext, RunRequest } from '@/lib/etomes/types';
 import { cn } from '@/lib/utils';
+import { ConnectorsDialog } from './ConnectorsDialog';
 
 const ALLOWED_EXT = new Set(
   'txt md markdown json csv tsv js jsx ts tsx css scss html yml yaml xml log py java go rs sql sh toml ini env'.split(' ')
@@ -39,13 +70,21 @@ export function ChatInput({
   const [references, setReferences] = useState<string[]>([]);
   const [attachments, setAttachments] = useState<Attachment[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const [mode, setMode] = useState<RunMode>('plan');
+  const [expert, setExpert] = useState<string | null>(null);
+  const [skills, setSkills] = useState<string[]>([]);
+  const [connectorsOpen, setConnectorsOpen] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
   const hero = variant === 'hero';
   const canSend = text.trim().length > 0 && !running;
+  const expertMeta = EXPERTS.find((e) => e.id === expert);
+
+  const toggleSkill = (id: string) =>
+    setSkills((prev) => (prev.includes(id) ? prev.filter((s) => s !== id) : [...prev, id]));
 
   const send = () => {
     if (!canSend) return;
-    onSubmit({ prompt: text.trim(), references, attachments, contexts });
+    onSubmit({ prompt: text.trim(), references, attachments, contexts, mode, expert, skills });
     onClearContexts?.();
     setText('');
     setReferences([]);
@@ -167,16 +206,138 @@ export function ChatInput({
             onChange={(e) => addFiles(e.target.files)}
             accept={[...ALLOWED_EXT].map((x) => `.${x}`).join(',')}
           />
+          <DropdownMenu>
+            <DropdownMenuTrigger
+              disabled={running}
+              aria-label="更多功能"
+              title="添加文件、模式、专家、技能、连接器"
+              className="et-icon-btn data-[state=open]:bg-et-elev"
+            >
+              <Plus className="h-4 w-4" />
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="start" className="w-52 text-[13px]">
+              <DropdownMenuItem
+                disabled={attachments.length >= MAX_ATTACHMENTS}
+                onSelect={() => fileInput.current?.click()}
+              >
+                <Paperclip className="mr-2 h-4 w-4" />
+                添加文件
+                <span className="ml-auto text-[11px] text-muted-foreground">
+                  {attachments.length}/{MAX_ATTACHMENTS}
+                </span>
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuSub>
+                <DropdownMenuSubTrigger>
+                  {mode === 'plan' ? <ListChecks className="mr-2 h-4 w-4" /> : <Hammer className="mr-2 h-4 w-4" />}
+                  模式
+                  <span className="ml-auto pl-2 text-[11px] text-muted-foreground">
+                    {MODES.find((m) => m.id === mode)?.name}
+                  </span>
+                </DropdownMenuSubTrigger>
+                <DropdownMenuSubContent className="w-64">
+                  <DropdownMenuRadioGroup value={mode} onValueChange={(v) => setMode(v as RunMode)}>
+                    {MODES.map((m) => (
+                      <DropdownMenuRadioItem key={m.id} value={m.id} className="items-start">
+                        <div>
+                          <div className="text-[13px]">{m.name}</div>
+                          <div className="text-[11px] text-muted-foreground">{m.desc}</div>
+                        </div>
+                      </DropdownMenuRadioItem>
+                    ))}
+                  </DropdownMenuRadioGroup>
+                </DropdownMenuSubContent>
+              </DropdownMenuSub>
+              <DropdownMenuSub>
+                <DropdownMenuSubTrigger>
+                  <GraduationCap className="mr-2 h-4 w-4" />
+                  专家
+                </DropdownMenuSubTrigger>
+                <DropdownMenuSubContent className="w-64">
+                  <DropdownMenuRadioGroup value={expert ?? 'none'} onValueChange={(v) => setExpert(v === 'none' ? null : v)}>
+                    <DropdownMenuRadioItem value="none">不使用专家</DropdownMenuRadioItem>
+                    {EXPERTS.map((e) => (
+                      <DropdownMenuRadioItem key={e.id} value={e.id} className="items-start">
+                        <div>
+                          <div className="text-[13px]">{e.name}</div>
+                          <div className="text-[11px] text-muted-foreground">{e.desc}</div>
+                        </div>
+                      </DropdownMenuRadioItem>
+                    ))}
+                  </DropdownMenuRadioGroup>
+                </DropdownMenuSubContent>
+              </DropdownMenuSub>
+              <DropdownMenuSub>
+                <DropdownMenuSubTrigger>
+                  <Blocks className="mr-2 h-4 w-4" />
+                  技能
+                  {skills.length > 0 && (
+                    <span className="ml-auto pl-2 text-[11px] text-muted-foreground">{skills.length}</span>
+                  )}
+                </DropdownMenuSubTrigger>
+                <DropdownMenuSubContent className="w-64">
+                  {SKILLS.map((s) => (
+                    <DropdownMenuCheckboxItem
+                      key={s.id}
+                      checked={skills.includes(s.id)}
+                      onCheckedChange={() => toggleSkill(s.id)}
+                      onSelect={(e) => e.preventDefault()}
+                      className="items-start"
+                    >
+                      <div>
+                        <div className="text-[13px]">{s.name}</div>
+                        <div className="text-[11px] text-muted-foreground">{s.desc}</div>
+                      </div>
+                    </DropdownMenuCheckboxItem>
+                  ))}
+                </DropdownMenuSubContent>
+              </DropdownMenuSub>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem onSelect={() => setConnectorsOpen(true)}>
+                <Plug className="mr-2 h-4 w-4" />
+                连接器
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
           <button
             type="button"
-            onClick={() => fileInput.current?.click()}
-            disabled={running || attachments.length >= MAX_ATTACHMENTS}
-            aria-label="添加附件"
-            title="添加文本 / 代码附件（最多 3 个，单个 ≤512KB）"
-            className="et-icon-btn"
+            disabled={running}
+            onClick={() => setMode(mode === 'plan' ? 'build' : 'plan')}
+            title={MODES.find((m) => m.id === mode)?.desc}
+            className={cn(
+              'inline-flex h-8 items-center gap-1 rounded-lg px-2 text-[12px] transition-colors disabled:opacity-40',
+              mode === 'build' ? 'bg-alex/15 text-alex' : 'text-et-muted hover:bg-et-elev hover:text-et-fg'
+            )}
           >
-            <Paperclip className="h-4 w-4" />
+            {mode === 'plan' ? <ListChecks className="h-3.5 w-3.5" /> : <Hammer className="h-3.5 w-3.5" />}
+            {mode === 'plan' ? '计划' : '构建'}
           </button>
+          {expertMeta && (
+            <span className="inline-flex h-7 items-center gap-1 rounded-full bg-brand/10 px-2 text-[11.5px] text-brand">
+              <GraduationCap className="h-3 w-3" />
+              {expertMeta.name}
+              <button type="button" aria-label="取消专家" onClick={() => setExpert(null)} className="hover:text-et-fg">
+                <X className="h-3 w-3" />
+              </button>
+            </span>
+          )}
+          {SKILLS.filter((s) => skills.includes(s.id)).map((s) => (
+            <span
+              key={s.id}
+              className="inline-flex h-7 items-center gap-1 rounded-full bg-cyanx/10 px-2 text-[11.5px] text-et-fg"
+            >
+              <Sparkles className="h-3 w-3" />
+              {s.name}
+              <button
+                type="button"
+                aria-label={`取消技能 ${s.name}`}
+                onClick={() => toggleSkill(s.id)}
+                className="text-et-subtle hover:text-et-fg"
+              >
+                <X className="h-3 w-3" />
+              </button>
+            </span>
+          ))}
           {files.length > 1 && (
             <Popover>
               <PopoverTrigger asChild>
@@ -226,6 +387,7 @@ export function ChatInput({
         </div>
       </div>
       {error && <p className="mt-1.5 px-1 text-[12px] text-danger">{error}</p>}
+      <ConnectorsDialog open={connectorsOpen} onOpenChange={setConnectorsOpen} />
       {!hero && <p className="mt-1.5 text-center text-[11px] text-et-subtle">生成内容由 AI 产生，请自行判断</p>}
     </div>
   );

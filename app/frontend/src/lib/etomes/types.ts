@@ -76,6 +76,16 @@ export interface RunRequest {
   references?: string[];
   attachments?: Attachment[];
   contexts?: PromptContext[];
+  mode?: 'plan' | 'build';
+  expert?: string | null;
+  skills?: string[];
+}
+
+export interface ConnectorRecord {
+  id: number;
+  provider: string;
+  account: string | null;
+  connectedAt: string | null;
 }
 
 export type VersionRating = 'up' | 'down' | null;

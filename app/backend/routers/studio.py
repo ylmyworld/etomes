@@ -1,11 +1,13 @@
 """Etomes studio APIs: apps, folders, immutable versions and rolling memory."""
 
+import asyncio
 import json
 import logging
 import re
 from datetime import datetime, timezone
 from typing import Any, Optional
 
+import httpx
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 from sqlalchemy import delete, select
@@ -15,6 +17,7 @@ from core.database import get_db
 from models.app_memory_summaries import AppMemorySummaries
 from models.app_versions import AppVersions
 from models.apps import Apps
+from models.connectors import Connectors
 from models.folders import Folders
 from models.version_feedbacks import VersionFeedbacks
 from models.version_stats import VersionStats
@@ -291,6 +294,127 @@ async def rate_version(version_id: int, body: RatingRequest, db: AsyncSession = 
     return {"ok": True, "rating": body.rating}
 
 
+# ---------- connectors ----------
+
+CONNECTOR_NAMES = {"github": "GitHub", "gitee": "Gitee", "email": "邮箱", "feishu": "飞书", "dingtalk": "钉钉"}
+WEBHOOK_PREFIX = {
+    "feishu": "https://open.feishu.cn/open-apis/bot/v2/hook/",
+    "dingtalk": "https://oapi.dingtalk.com/robot/send?access_token=",
+}
+EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+
+
+class ConnectorIn(BaseModel):
+    provider: str
+    credential: str
+
+
+def _connector_dict(c: Connectors) -> dict[str, Any]:
+    stamp = c.updated_at or c.created_at
+    return {
+        "id": c.id,
+        "provider": c.provider,
+        "account": c.account,
+        "connectedAt": stamp.isoformat() if stamp else None,
+    }
+
+
+def _webhook_body(provider: str, text: str) -> dict[str, Any]:
+    if provider == "feishu":
+        return {"msg_type": "text", "content": {"text": text}}
+    return {"msgtype": "text", "text": {"content": text}}
+
+
+def _webhook_ok(provider: str, payload: dict[str, Any]) -> bool:
+    if provider == "feishu":
+        return payload.get("code", payload.get("StatusCode")) == 0
+    return payload.get("errcode") == 0
+
+
+async def _verify_connector(provider: str, credential: str) -> str:
+    name = CONNECTOR_NAMES[provider]
+    if provider == "email":
+        if not EMAIL_RE.match(credential):
+            raise HTTPException(status_code=400, detail="邮箱格式不正确")
+        return credential
+    if provider in WEBHOOK_PREFIX and not credential.startswith(WEBHOOK_PREFIX[provider]):
+        raise HTTPException(status_code=400, detail=f"请填写以 {WEBHOOK_PREFIX[provider]} 开头的{name}机器人 Webhook")
+    try:
+        async with httpx.AsyncClient(timeout=10) as client:
+            if provider == "github":
+                r = await client.get(
+                    "https://api.github.com/user",
+                    headers={"Authorization": f"Bearer {credential}", "Accept": "application/vnd.github+json"},
+                )
+                if r.status_code != 200:
+                    raise HTTPException(status_code=400, detail="GitHub Token 无效或已过期")
+                return r.json().get("login") or "GitHub 用户"
+            if provider == "gitee":
+                r = await client.get("https://gitee.com/api/v5/user", params={"access_token": credential})
+                if r.status_code != 200:
+                    raise HTTPException(status_code=400, detail="Gitee 私人令牌无效或已过期")
+                return r.json().get("login") or "Gitee 用户"
+            r = await client.post(credential, json=_webhook_body(provider, "Etomes 连接成功，之后生成新版本会在此通知。"))
+            payload = r.json() if r.headers.get("content-type", "").startswith("application/json") else {}
+            if r.status_code != 200 or not _webhook_ok(provider, payload):
+                msg = payload.get("msg") or payload.get("errmsg") or f"HTTP {r.status_code}"
+                raise HTTPException(status_code=400, detail=f"{name}机器人校验失败：{msg}")
+            return f"{name}群机器人"
+    except httpx.HTTPError as exc:
+        logger.warning("connector verify failed: %s", exc)
+        raise HTTPException(status_code=502, detail=f"无法连接到 {name}，请稍后重试") from exc
+
+
+async def _send_webhooks(targets: list[tuple[str, str]], text: str) -> None:
+    async with httpx.AsyncClient(timeout=8) as client:
+        for provider, url in targets:
+            try:
+                await client.post(url, json=_webhook_body(provider, text))
+            except httpx.HTTPError as exc:
+                logger.warning("webhook notify failed (%s): %s", provider, exc)
+
+
+async def _schedule_webhook_notice(db: AsyncSession, text: str) -> None:
+    rows = (await db.scalars(select(Connectors).where(Connectors.provider.in_(list(WEBHOOK_PREFIX))))).all()
+    targets = [(c.provider, c.credential) for c in rows]
+    if targets:
+        asyncio.create_task(_send_webhooks(targets, text))
+
+
+@router.get("/connectors")
+async def list_connectors(db: AsyncSession = Depends(get_db)):
+    rows = (await db.scalars(select(Connectors).order_by(Connectors.id))).all()
+    return [_connector_dict(c) for c in rows]
+
+
+@router.post("/connectors")
+async def save_connector(body: ConnectorIn, db: AsyncSession = Depends(get_db)):
+    provider = body.provider.strip().lower()
+    credential = body.credential.strip()
+    if provider not in CONNECTOR_NAMES:
+        raise HTTPException(status_code=400, detail="不支持的连接器")
+    if not credential or len(credential) > 500:
+        raise HTTPException(status_code=400, detail="请填写有效的凭据（不超过 500 字符）")
+    account = await _verify_connector(provider, credential)
+    existing = (await db.scalars(select(Connectors).where(Connectors.provider == provider))).first()
+    if existing is None:
+        existing = Connectors(provider=provider, account=account, credential=credential)
+        db.add(existing)
+    else:
+        existing.account = account
+        existing.credential = credential
+    await db.commit()
+    await db.refresh(existing)
+    return _connector_dict(existing)
+
+
+@router.delete("/connectors/{connector_id}")
+async def delete_connector(connector_id: int, db: AsyncSession = Depends(get_db)):
+    await db.execute(delete(Connectors).where(Connectors.id == connector_id))
+    await db.commit()
+    return {"ok": True}
+
+
 class FeedbackRequest(BaseModel):
     category: Optional[str] = None
     content: str
@@ -378,6 +502,8 @@ async def save_version(body: SaveVersionRequest, db: AsyncSession = Depends(get_
     await db.commit()
     data = _version_dict(version)
     data.update({"durationMs": duration, "rating": None, "source": body.source})
+    if body.source == "ai":
+        await _schedule_webhook_notice(db, f"Etomes：「{app.title}」已生成第 {data.get('iteration', '')} 版")
     return {"app": _app_dict(app), "version": data}
 
 
