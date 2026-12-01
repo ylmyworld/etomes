@@ -176,7 +176,7 @@ export function Workspace({ appId, initialPrompt = '' }: Props) {
               一个想法<span className="text-et-subtle">成就一个产品的诞生</span>
             </h2>
             <p className="mt-4 max-w-xl text-center text-[14px] leading-6 text-et-muted">
-              用一句话描述你的想法。产品经理 Mike 拆解需求，工程师 Alex 编写完整的 React + TypeScript 工程，右侧实时预览，并可以继续迭代。
+              用一句话描述你的想法。产品经理 Mike 拆解需求，工程师 Alex 编写完整的工程，右侧实时预览，并可以继续迭代。
             </p>
             <div className="mt-8 w-full max-w-[720px]">
               <ChatInput variant="hero" running={running} initialValue={initialPrompt} onSubmit={run} onStop={stop} />
