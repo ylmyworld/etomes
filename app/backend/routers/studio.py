@@ -16,6 +16,7 @@ from models.app_memory_summaries import AppMemorySummaries
 from models.app_versions import AppVersions
 from models.apps import Apps
 from models.folders import Folders
+from models.version_stats import VersionStats
 from services.studio_project import (
     ProjectError,
     extract_files,
@@ -150,6 +151,7 @@ async def patch_app(app_id: int, body: AppPatch, db: AsyncSession = Depends(get_
 @router.delete("/apps/{app_id}")
 async def delete_app(app_id: int, db: AsyncSession = Depends(get_db)):
     await _get_app(db, app_id)
+    await db.execute(delete(VersionStats).where(VersionStats.app_id == app_id))
     await db.execute(delete(AppVersions).where(AppVersions.app_id == app_id))
     await db.execute(delete(AppMemorySummaries).where(AppMemorySummaries.app_id == app_id))
     await db.execute(delete(Apps).where(Apps.id == app_id))
@@ -191,12 +193,100 @@ class UsageIn(BaseModel):
     estimated: bool = True
 
 
+class FileIn(BaseModel):
+    path: str
+    content: str
+
+
 class SaveVersionRequest(BaseModel):
     appId: Optional[int] = None
     prompt: str
-    rawOutput: str
+    rawOutput: Optional[str] = None
+    files: Optional[list[FileIn]] = None
     brief: Optional[str] = None
     usage: UsageIn = UsageIn()
+    durationMs: Optional[int] = None
+    source: str = "ai"
+
+
+VALID_SOURCES = {"ai", "restore", "edit"}
+VALID_RATINGS = {"up", "down"}
+
+
+def _change_stats(changes_json: Optional[str]) -> Optional[dict[str, int]]:
+    if not changes_json:
+        return None
+    try:
+        changes = json.loads(changes_json)
+    except json.JSONDecodeError:
+        return None
+    return {
+        "files": len(changes.get("files", [])),
+        "additions": int(changes.get("additions", 0)),
+        "deletions": int(changes.get("deletions", 0)),
+    }
+
+
+@router.get("/apps/{app_id}/versions")
+async def list_versions(app_id: int, db: AsyncSession = Depends(get_db)):
+    """Lightweight version history (no file contents) used to rebuild the conversation."""
+    await _get_app(db, app_id)
+    stmt = (
+        select(AppVersions, VersionStats)
+        .outerjoin(VersionStats, VersionStats.version_id == AppVersions.id)
+        .where(AppVersions.app_id == app_id)
+        .order_by(AppVersions.iteration, AppVersions.id)
+    )
+    result = []
+    for version, stats in (await db.execute(stmt)).all():
+        result.append(
+            {
+                "id": version.id,
+                "iteration": version.iteration,
+                "prompt": version.prompt,
+                "brief": version.brief,
+                "createdAt": _iso(version.created_at),
+                "usage": {
+                    "promptTokens": version.prompt_tokens or 0,
+                    "completionTokens": version.completion_tokens or 0,
+                    "totalTokens": version.total_tokens or 0,
+                    "estimated": bool(version.tokens_estimated),
+                },
+                "changeStats": _change_stats(version.changes),
+                "durationMs": stats.duration_ms if stats else None,
+                "rating": stats.rating if stats else None,
+                "source": stats.source if stats else None,
+            }
+        )
+    return result
+
+
+@router.get("/versions/{version_id}")
+async def get_version(version_id: int, db: AsyncSession = Depends(get_db)):
+    version = await db.get(AppVersions, version_id)
+    if version is None:
+        raise HTTPException(status_code=404, detail="版本不存在")
+    return _version_dict(version)
+
+
+class RatingRequest(BaseModel):
+    rating: Optional[str] = None
+
+
+@router.patch("/versions/{version_id}/rating")
+async def rate_version(version_id: int, body: RatingRequest, db: AsyncSession = Depends(get_db)):
+    if body.rating is not None and body.rating not in VALID_RATINGS:
+        raise HTTPException(status_code=400, detail="rating 只能是 up、down 或 null")
+    version = await db.get(AppVersions, version_id)
+    if version is None:
+        raise HTTPException(status_code=404, detail="版本不存在")
+    stats = (await db.scalars(select(VersionStats).where(VersionStats.version_id == version_id))).first()
+    if stats is None:
+        db.add(VersionStats(app_id=version.app_id, version_id=version_id, rating=body.rating))
+    else:
+        stats.rating = body.rating
+    await db.commit()
+    return {"ok": True, "rating": body.rating}
 
 
 @router.post("/versions")
@@ -204,8 +294,17 @@ async def save_version(body: SaveVersionRequest, db: AsyncSession = Depends(get_
     prompt = body.prompt.strip()
     if not prompt:
         raise HTTPException(status_code=400, detail="需求不能为空")
+    if body.source not in VALID_SOURCES:
+        raise HTTPException(status_code=400, detail="无效的版本来源")
     try:
-        files = extract_files(body.rawOutput)
+        if body.files is not None:
+            if not body.appId:
+                raise ProjectError("直接提交文件只能用于已有应用")
+            files = [{"path": f.path, "content": f.content} for f in body.files]
+        elif body.rawOutput:
+            files = extract_files(body.rawOutput)
+        else:
+            raise ProjectError("缺少工程内容")
         validate_project(files)
     except ProjectError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
@@ -243,11 +342,16 @@ async def save_version(body: SaveVersionRequest, db: AsyncSession = Depends(get_
         tokens_estimated=body.usage.estimated,
     )
     db.add(version)
+    await db.flush()
+    duration = max(0, body.durationMs) if body.durationMs is not None else None
+    db.add(VersionStats(app_id=app.id, version_id=version.id, duration_ms=duration, source=body.source))
     app.title = title
     app.latest_iteration = iteration
     app.updated_at = datetime.now(timezone.utc)
     await db.commit()
-    return {"app": _app_dict(app), "version": _version_dict(version)}
+    data = _version_dict(version)
+    data.update({"durationMs": duration, "rating": None, "source": body.source})
+    return {"app": _app_dict(app), "version": data}
 
 
 # ---------- rolling memory ----------

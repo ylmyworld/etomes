@@ -1,24 +1,49 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Loader2 } from 'lucide-react';
 import { PREVIEW_SANDBOX, getPreview } from '@/lib/etomes/preview';
 import type { ProjectFile } from '@/lib/etomes/types';
 import { cn } from '@/lib/utils';
+
+export type EditorMode = 'off' | 'select' | 'text';
+
+export type EditorEvent =
+  | { type: 'element-selected'; tag: string; text: string; html: string; selector: string }
+  | { type: 'text-edited'; oldText: string; newText: string }
+  | { type: 'text-edit-unsupported' };
 
 interface Props {
   versionId: number;
   files: ProjectFile[];
   reloadKey?: number;
   className?: string;
+  editorMode?: EditorMode;
   onError?: (versionId: number, message: string) => void;
+  onEditorEvent?: (event: EditorEvent) => void;
 }
 
-export function PreviewFrame({ versionId, files, reloadKey = 0, className, onError }: Props) {
+export function PreviewFrame({
+  versionId,
+  files,
+  reloadKey = 0,
+  className,
+  editorMode = 'off',
+  onError,
+  onEditorEvent,
+}: Props) {
   const [html, setHtml] = useState<string | null>(null);
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const onErrorRef = useRef(onError);
+  const onEditorRef = useRef(onEditorEvent);
   const filesRef = useRef(files);
+  const modeRef = useRef(editorMode);
   onErrorRef.current = onError;
+  onEditorRef.current = onEditorEvent;
   filesRef.current = files;
+  modeRef.current = editorMode;
+
+  const postMode = useCallback(() => {
+    iframeRef.current?.contentWindow?.postMessage({ __etomesEditor: true, mode: modeRef.current }, '*');
+  }, []);
 
   useEffect(() => {
     let alive = true;
@@ -36,11 +61,37 @@ export function PreviewFrame({ versionId, files, reloadKey = 0, className, onErr
   }, [versionId]);
 
   useEffect(() => {
+    postMode();
+  }, [editorMode, postMode]);
+
+  useEffect(() => {
     const handler = (event: MessageEvent) => {
       if (!iframeRef.current || event.source !== iframeRef.current.contentWindow) return;
-      const data = event.data as { __etomes?: boolean; type?: string; message?: string } | null;
-      if (!data || data.__etomes !== true || typeof data.message !== 'string') return;
-      onErrorRef.current?.(versionId, `运行时错误：\n${data.message}`);
+      const data = event.data as Record<string, unknown> | null;
+      if (!data || data.__etomes !== true) return;
+      const str = (key: string) => (typeof data[key] === 'string' ? (data[key] as string) : '');
+      switch (data.type) {
+        case 'runtime-error':
+          if (str('message')) onErrorRef.current?.(versionId, `运行时错误：\n${str('message')}`);
+          break;
+        case 'element-selected':
+          onEditorRef.current?.({
+            type: 'element-selected',
+            tag: str('tag'),
+            text: str('text'),
+            html: str('html'),
+            selector: str('selector'),
+          });
+          break;
+        case 'text-edited':
+          if (str('oldText') && str('newText')) {
+            onEditorRef.current?.({ type: 'text-edited', oldText: str('oldText'), newText: str('newText') });
+          }
+          break;
+        case 'text-edit-unsupported':
+          onEditorRef.current?.({ type: 'text-edit-unsupported' });
+          break;
+      }
     };
     window.addEventListener('message', handler);
     return () => window.removeEventListener('message', handler);
@@ -62,6 +113,7 @@ export function PreviewFrame({ versionId, files, reloadKey = 0, className, onErr
           title="应用预览"
           sandbox={PREVIEW_SANDBOX}
           srcDoc={html}
+          onLoad={postMode}
           className="h-full w-full border-0 bg-white"
         />
       )}

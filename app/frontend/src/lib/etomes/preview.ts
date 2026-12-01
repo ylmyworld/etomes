@@ -25,6 +25,31 @@ window.addEventListener('error',function(e){var m=e.error&&e.error.stack?e.error
 window.addEventListener('unhandledrejection',function(e){var r=e.reason;send('runtime-error','Unhandled rejection: '+(r&&r.stack?r.stack:r))});
 if(typeof window.reportError==='function'){var orig=window.reportError;window.reportError=function(err){send('runtime-error',err&&err.stack?err.stack:err);return orig.apply(window,arguments)}}})();</script>`;
 
+/** In-iframe visual editor: element selection and inline text editing, driven by parent postMessage. */
+const EDITOR = String.raw`<script>(function(){
+var mode='off',box=null,tag=null,selBox=null,editing=null,orig='';
+function mk(c){var d=document.createElement('div');d.setAttribute('data-etomes-ui','1');d.style.cssText='position:fixed;pointer-events:none;z-index:2147483646;border:2px solid '+c+';border-radius:4px;background:'+c+'1a;display:none';document.documentElement.appendChild(d);return d}
+function mkLabel(){var d=document.createElement('div');d.setAttribute('data-etomes-ui','1');d.style.cssText='position:fixed;pointer-events:none;z-index:2147483647;background:#7c6cff;color:#fff;font:11px/18px ui-monospace,Menlo,monospace;padding:0 6px;border-radius:3px;display:none';document.documentElement.appendChild(d);return d}
+function place(b,el){var r=el.getBoundingClientRect();b.style.display='block';b.style.left=r.left+'px';b.style.top=r.top+'px';b.style.width=r.width+'px';b.style.height=r.height+'px'}
+function ok(el){return el&&el.nodeType===1&&el!==document.documentElement&&el!==document.body&&!(el.closest&&el.closest('[data-etomes-ui]'))}
+function send(o){o.__etomes=true;try{parent.postMessage(o,'*')}catch(e){}}
+function norm(s){return (s||'').replace(/\s+/g,' ').trim()}
+function path(el){var p=[];while(el&&el.nodeType===1&&el!==document.body&&p.length<5){var s=el.tagName.toLowerCase();if(el.id){p.unshift(s+'#'+el.id);break}var i=1,x=el;while((x=x.previousElementSibling)){if(x.tagName===el.tagName)i++}p.unshift(s+':nth-of-type('+i+')');el=el.parentElement}return p.join(' > ')}
+function hide(){if(box)box.style.display='none';if(tag)tag.style.display='none'}
+function finish(commit){var el=editing;if(!el)return;editing=null;el.removeAttribute('contenteditable');el.style.outline='';el.style.outlineOffset='';var now=norm(el.textContent),old=norm(orig);if(!commit||!now){el.textContent=orig;return}if(now!==old)send({type:'text-edited',oldText:old,newText:now,tag:el.tagName.toLowerCase()})}
+function setMode(m){if(editing)finish(false);mode=m;hide();if(selBox)selBox.style.display='none';document.documentElement.style.cursor=m==='off'?'':(m==='text'?'text':'crosshair')}
+document.addEventListener('mouseover',function(e){if(mode==='off'||editing)return;var el=e.target;if(!ok(el))return;if(!box){box=mk('#7c6cff');tag=mkLabel()}place(box,el);var r=el.getBoundingClientRect();tag.textContent=el.tagName.toLowerCase();tag.style.display='block';tag.style.left=r.left+'px';tag.style.top=Math.max(0,r.top-20)+'px'},true);
+document.addEventListener('mouseout',function(e){if(!e.relatedTarget)hide()},true);
+document.addEventListener('click',function(e){if(mode==='off')return;var el=e.target;if(editing){if(el===editing||editing.contains(el))return;finish(true)}if(!ok(el))return;e.preventDefault();e.stopPropagation();
+if(mode==='select'){if(!selBox)selBox=mk('#22d3ee');place(selBox,el);send({type:'element-selected',tag:el.tagName.toLowerCase(),text:norm(el.innerText||el.textContent).slice(0,200),html:el.outerHTML.slice(0,1500),selector:path(el)});return}
+if(el.childElementCount>0||!norm(el.textContent)){send({type:'text-edit-unsupported'});return}
+editing=el;orig=el.textContent||'';hide();el.setAttribute('contenteditable','true');el.style.outline='2px solid #7c6cff';el.style.outlineOffset='2px';el.focus();var rg=document.createRange();rg.selectNodeContents(el);var sel=window.getSelection();if(sel){sel.removeAllRanges();sel.addRange(rg)}},true);
+document.addEventListener('keydown',function(e){if(!editing)return;if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();finish(true)}else if(e.key==='Escape'){e.preventDefault();finish(false)}},true);
+document.addEventListener('focusout',function(e){if(editing&&e.target===editing)finish(true)},true);
+window.addEventListener('scroll',function(){hide();if(selBox)selBox.style.display='none'},true);
+window.addEventListener('message',function(e){if(e.source!==parent)return;var d=e.data;if(d&&d.__etomesEditor===true&&(d.mode==='off'||d.mode==='select'||d.mode==='text'))setMode(d.mode)});
+})();</script>`;
+
 let initPromise: Promise<void> | null = null;
 let runtimePromise: Promise<Record<string, string>> | null = null;
 const cache = new Map<number, Promise<BuildResult>>();
@@ -172,7 +197,7 @@ async function buildReact(files: Map<string, string>): Promise<BuildResult> {
 
   let html = files.get('index.html') ?? '<!doctype html><html><head></head><body><div id="root"></div></body></html>';
   html = html.replace(/<script\b[^>]*src=["']\/src\/main\.tsx["'][^>]*>\s*<\/script>/gi, '');
-  html = injectHead(html, `${PROBE}<style>${css.replace(/<\/style/gi, '<\\/style')}</style>`);
+  html = injectHead(html, `${PROBE}${EDITOR}<style>${css.replace(/<\/style/gi, '<\\/style')}</style>`);
   html = injectBody(html, `<script>${js.replace(/<\/script/gi, '<\\/script')}</script>`);
   return { ok: true, html };
 }
@@ -182,7 +207,7 @@ async function buildVersion(files: ProjectFile[]): Promise<BuildResult> {
   if (map.has('src/main.tsx')) return buildReact(map);
   // Legacy single-HTML / static versions are served as-is with the error probe.
   const html = map.get('index.html') ?? '';
-  return { ok: true, html: injectHead(html, PROBE) };
+  return { ok: true, html: injectHead(html, PROBE + EDITOR) };
 }
 
 /** Build a version once; results are cached per versionId (LRU 4) and in-flight builds are shared. */

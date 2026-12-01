@@ -1,12 +1,54 @@
-import { useEffect, useRef, useState } from 'react';
-import { AlertTriangle, Check, ChevronDown, ChevronRight, Code2, Loader2, PenLine, Wrench } from 'lucide-react';
-import type { AgentRole, ConfirmResult, TimelineItem } from '@/lib/etomes/types';
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  AlertTriangle,
+  ArrowDown,
+  ArrowUp,
+  Check,
+  ChevronDown,
+  ChevronRight,
+  Code2,
+  Copy,
+  Eye,
+  Info,
+  Loader2,
+  MoreHorizontal,
+  PenLine,
+  Quote,
+  Search,
+  ThumbsDown,
+  ThumbsUp,
+  Undo2,
+  Wrench,
+  X,
+} from 'lucide-react';
+import { toast } from 'sonner';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import { fuzzyMatch, type MatchRange } from '@/lib/etomes/fuzzy';
+import type { AgentRole, ConfirmResult, TimelineItem, VersionMeta, VersionRating } from '@/lib/etomes/types';
 import { cn } from '@/lib/utils';
 
 const ROLES: Record<AgentRole, { name: string; title: string; color: string; bg: string }> = {
   mike: { name: 'Mike', title: '产品经理', color: 'text-mike', bg: 'bg-mike' },
   alex: { name: 'Alex', title: '工程师', color: 'text-alex', bg: 'bg-alex' },
 };
+
+export interface VersionActions {
+  latestVersionId: number | null;
+  viewingVersionId: number | null;
+  busy: boolean;
+  onPreview: (meta: VersionMeta) => void;
+  onRestore: (meta: VersionMeta) => void;
+  onRate: (meta: VersionMeta, rating: VersionRating) => void;
+  onQuote: (meta: VersionMeta) => void;
+}
 
 function escapeHtml(text: string): string {
   return text.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
@@ -46,11 +88,193 @@ function renderMarkdown(md: string): string {
   return out.join('');
 }
 
-function AgentTurn({ item }: { item: Extract<TimelineItem, { kind: 'agent' }> }) {
+function Highlight({ text, query }: { text: string; query: string }) {
+  const ranges = query ? fuzzyMatch(text, query)?.ranges : undefined;
+  if (!ranges?.length) return <>{text}</>;
+  const parts: React.ReactNode[] = [];
+  let last = 0;
+  ranges.forEach(([s, e], i) => {
+    if (s > last) parts.push(<Fragment key={`t${i}`}>{text.slice(last, s)}</Fragment>);
+    parts.push(
+      <mark key={`m${i}`} className="rounded-sm bg-yellow-300/80 px-0.5 text-zinc-900">
+        {text.slice(s, e)}
+      </mark>
+    );
+    last = e;
+  });
+  if (last < text.length) parts.push(<Fragment key="end">{text.slice(last)}</Fragment>);
+  return <>{parts}</>;
+}
+
+export function formatDuration(ms: number | null): string {
+  if (ms === null || ms === undefined) return '—';
+  const total = Math.max(0, Math.round(ms / 1000));
+  const m = Math.floor(total / 60);
+  const s = total % 60;
+  return m > 0 ? `${m}m ${s}s` : `${s}s`;
+}
+
+function formatTime(iso: string): string {
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? '' : d.toLocaleString('zh-CN', { hour12: false, month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+}
+
+function IconAction({
+  label,
+  onClick,
+  disabled,
+  active,
+  children,
+}: {
+  label: string;
+  onClick?: () => void;
+  disabled?: boolean;
+  active?: boolean;
+  children: React.ReactNode;
+}) {
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <button
+          type="button"
+          onClick={onClick}
+          disabled={disabled}
+          aria-label={label}
+          className={cn(
+            'grid h-7 w-7 place-items-center rounded-md transition-colors disabled:pointer-events-none disabled:opacity-35',
+            active ? 'bg-brand/15 text-brand' : 'text-et-subtle hover:bg-et-elev hover:text-et-fg'
+          )}
+        >
+          {children}
+        </button>
+      </TooltipTrigger>
+      <TooltipContent>{label}</TooltipContent>
+    </Tooltip>
+  );
+}
+
+const SOURCE_LABEL: Record<string, string> = { restore: '回退', edit: '直接编辑' };
+
+function VersionCard({ meta, actions, query }: { meta: VersionMeta; actions: VersionActions; query: string }) {
+  const isLatest = meta.id === actions.latestVersionId;
+  const viewing = meta.id === actions.viewingVersionId;
+  const summary = meta.prompt.split('\n')[0];
+
+  const copy = async () => {
+    const lines = [`版本 ${meta.iteration}`, `需求：${meta.prompt}`];
+    if (meta.changeStats) {
+      lines.push(`变更：${meta.changeStats.files} 个文件 +${meta.changeStats.additions} −${meta.changeStats.deletions}`);
+    }
+    try {
+      await navigator.clipboard.writeText(lines.join('\n'));
+      toast.success('已复制此对话');
+    } catch {
+      toast.error('复制失败，请检查浏览器剪贴板权限');
+    }
+  };
+
+  return (
+    <div>
+      <div
+        className={cn(
+          'rounded-xl border bg-et-card px-3 py-2.5 transition-colors',
+          viewing ? 'border-brand' : 'border-et-line'
+        )}
+      >
+        <div className="flex items-center gap-2">
+          <span className="text-[13px] font-semibold text-et-fg">版本 {meta.iteration}</span>
+          {isLatest && <span className="rounded-full bg-alex/15 px-1.5 text-[10px] text-alex">当前</span>}
+          {meta.source && SOURCE_LABEL[meta.source] && (
+            <span className="rounded-full bg-et-elev px-1.5 text-[10px] text-et-muted">{SOURCE_LABEL[meta.source]}</span>
+          )}
+          <span className="ml-auto font-mono text-[10.5px] text-et-subtle">{formatTime(meta.createdAt)}</span>
+        </div>
+        <p className="mt-1 line-clamp-2 break-words text-[12.5px] leading-5 text-et-muted">
+          <Highlight text={summary} query={query} />
+        </p>
+        <div className="mt-1.5 flex items-center gap-3 text-[11px]">
+          <button
+            type="button"
+            onClick={() => actions.onPreview(meta)}
+            className={cn('inline-flex items-center gap-1', viewing ? 'text-brand' : 'text-et-subtle hover:text-et-fg')}
+          >
+            <Eye className="h-3 w-3" />
+            {viewing ? '正在预览此版本' : isLatest ? '预览' : '加载预览'}
+          </button>
+          {meta.changeStats && meta.changeStats.files > 0 && (
+            <span className="font-mono text-et-subtle">
+              {meta.changeStats.files} 文件 <span className="text-alex">+{meta.changeStats.additions}</span>{' '}
+              <span className="text-danger">−{meta.changeStats.deletions}</span>
+            </span>
+          )}
+        </div>
+      </div>
+      <div className="mt-1 flex items-center gap-0.5">
+        <IconAction
+          label={isLatest ? '已是当前版本' : '回退到此版本'}
+          disabled={isLatest || actions.busy}
+          onClick={() => actions.onRestore(meta)}
+        >
+          <Undo2 className="h-3.5 w-3.5" />
+        </IconAction>
+        <IconAction label="复制" onClick={copy}>
+          <Copy className="h-3.5 w-3.5" />
+        </IconAction>
+        <IconAction label="有帮助" active={meta.rating === 'up'} onClick={() => actions.onRate(meta, 'up')}>
+          <ThumbsUp className="h-3.5 w-3.5" />
+        </IconAction>
+        <IconAction label="没帮助" active={meta.rating === 'down'} onClick={() => actions.onRate(meta, 'down')}>
+          <ThumbsDown className="h-3.5 w-3.5" />
+        </IconAction>
+        <DropdownMenu>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <DropdownMenuTrigger
+                aria-label="更多"
+                className="grid h-7 w-7 place-items-center rounded-md text-et-subtle hover:bg-et-elev hover:text-et-fg data-[state=open]:bg-et-elev"
+              >
+                <MoreHorizontal className="h-3.5 w-3.5" />
+              </DropdownMenuTrigger>
+            </TooltipTrigger>
+            <TooltipContent>更多</TooltipContent>
+          </Tooltip>
+          <DropdownMenuContent align="start" className="w-56">
+            <DropdownMenuLabel className="flex items-center gap-1.5 text-[12px]">
+              <Info className="h-3.5 w-3.5" />
+              反馈
+            </DropdownMenuLabel>
+            <div className="space-y-1 px-2 pb-1.5 text-[12px]">
+              <div className="flex justify-between">
+                <span className="text-muted-foreground">工作时长</span>
+                <span className="font-mono">{formatDuration(meta.durationMs)}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-muted-foreground">消耗 tokens</span>
+                <span className="font-mono">
+                  {meta.usage.totalTokens > 0
+                    ? `${meta.usage.estimated ? '≈ ' : ''}${meta.usage.totalTokens.toLocaleString()}`
+                    : '0'}
+                </span>
+              </div>
+            </div>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem onSelect={() => actions.onQuote(meta)}>
+              <Quote className="mr-2 h-4 w-4" />
+              引用此对话
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </div>
+    </div>
+  );
+}
+
+function AgentTurn({ item, query }: { item: Extract<TimelineItem, { kind: 'agent' }>; query: string }) {
   const role = ROLES[item.role];
   const [stepsOpen, setStepsOpen] = useState(true);
   const [codeOpen, setCodeOpen] = useState(false);
   const fileCount = item.role === 'alex' ? (item.content.match(/^FILE:/gm) ?? []).length : 0;
+  const briefMatches = item.role === 'mike' && query ? fuzzyMatch(item.content, query) : null;
 
   return (
     <div className="flex gap-2.5">
@@ -68,6 +292,7 @@ function AgentTurn({ item }: { item: Extract<TimelineItem, { kind: 'agent' }> })
             </span>
           )}
           {item.failed && <span className="text-[11px] text-danger">已中止</span>}
+          {briefMatches && <span className="rounded bg-yellow-300/80 px-1 text-[10px] text-zinc-900">匹配</span>}
         </div>
 
         {item.steps.length > 0 && (
@@ -251,60 +476,257 @@ function ConfirmCard({
   );
 }
 
-export function AgentTheater({ items, onRespond }: { items: TimelineItem[]; onRespond: (result: ConfirmResult) => void }) {
+function searchableText(item: TimelineItem): string {
+  switch (item.kind) {
+    case 'user':
+    case 'activity':
+    case 'error':
+      return item.content;
+    case 'agent':
+      return item.role === 'mike' ? item.content : '';
+    case 'confirm':
+      return item.revision ?? '';
+    case 'version':
+      return `版本 ${item.meta.iteration} ${item.meta.prompt}`;
+    default:
+      return '';
+  }
+}
+
+const KIND_LABEL: Record<TimelineItem['kind'], string> = {
+  user: '你',
+  activity: '系统',
+  agent: 'Mike',
+  confirm: '确认',
+  error: '错误',
+  version: '版本',
+};
+
+function snippet(text: string, ranges: MatchRange[]): { text: string; offset: number } {
+  const flat = text.replace(/\s+/g, ' ');
+  const start = Math.max(0, (ranges[0]?.[0] ?? 0) - 16);
+  return { text: (start > 0 ? '…' : '') + flat.slice(start, start + 80), offset: start };
+}
+
+interface Props {
+  items: TimelineItem[];
+  onRespond: (result: ConfirmResult) => void;
+  versionActions: VersionActions;
+}
+
+export function AgentTheater({ items, onRespond, versionActions }: Props) {
   const ref = useRef<HTMLDivElement>(null);
+  const stickRef = useRef(true);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [query, setQuery] = useState('');
+  const [active, setActive] = useState(0);
+  const [flashId, setFlashId] = useState<string | null>(null);
+  const trimmed = query.trim();
+
+  const results = useMemo(() => {
+    if (!trimmed) return [];
+    return items
+      .map((item, order) => {
+        const text = searchableText(item);
+        const match = text ? fuzzyMatch(text, trimmed) : null;
+        return match ? { item, order, text, match } : null;
+      })
+      .filter((r): r is NonNullable<typeof r> => r !== null)
+      .sort((a, b) => b.match.score - a.match.score || b.order - a.order)
+      .slice(0, 40);
+  }, [items, trimmed]);
 
   useEffect(() => {
     const el = ref.current;
-    if (el) el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
+    if (el && stickRef.current) el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
   }, [items]);
 
+  useEffect(() => setActive(0), [trimmed]);
+
+  const jumpTo = (id: string) => {
+    const container = ref.current;
+    const target = container?.querySelector<HTMLElement>(`[data-item-id="${CSS.escape(id)}"]`);
+    if (!container || !target) return;
+    stickRef.current = false;
+    target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    setFlashId(id);
+    window.setTimeout(() => setFlashId((cur) => (cur === id ? null : cur)), 1800);
+  };
+
+  const move = (delta: number) => {
+    if (!results.length) return;
+    const next = (active + delta + results.length) % results.length;
+    setActive(next);
+    jumpTo(results[next].item.id);
+  };
+
+  const closeSearch = () => {
+    setSearchOpen(false);
+    setQuery('');
+  };
+
+  const hq = searchOpen ? trimmed : '';
+
   return (
-    <div ref={ref} className="min-h-0 flex-1 space-y-4 overflow-y-auto px-4 py-4">
-      {items.map((item) => {
-        switch (item.kind) {
-          case 'user':
-            return (
-              <div key={item.id} className="flex justify-end">
-                <div className="max-w-[88%] rounded-2xl rounded-br-md bg-brand px-3.5 py-2 text-[13.5px] leading-[21px] text-white">
-                  <p className="whitespace-pre-wrap break-words">{item.content}</p>
-                  {(item.references.length > 0 || item.attachments.length > 0) && (
-                    <p className="mt-1 font-mono text-[11px] text-white/75">
-                      {item.references.map((r) => `@${r}`).join(' ')}
-                      {item.attachments.length > 0 && ` 📎 ${item.attachments.join('、')}`}
-                    </p>
+    <div className="relative flex min-h-0 flex-1 flex-col">
+      <div className="flex h-10 shrink-0 items-center gap-1.5 border-b border-et-line-soft px-3">
+        {searchOpen ? (
+          <>
+            <Search className="h-3.5 w-3.5 shrink-0 text-et-subtle" />
+            <input
+              autoFocus
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  if (results.length) jumpTo(results[active].item.id);
+                } else if (e.key === 'ArrowDown') {
+                  e.preventDefault();
+                  move(1);
+                } else if (e.key === 'ArrowUp') {
+                  e.preventDefault();
+                  move(-1);
+                } else if (e.key === 'Escape') closeSearch();
+              }}
+              placeholder="模糊搜索对话历史…"
+              aria-label="搜索对话历史"
+              className="min-w-0 flex-1 bg-transparent text-[12.5px] text-et-fg outline-none placeholder:text-et-subtle"
+            />
+            {trimmed && (
+              <span className="shrink-0 font-mono text-[11px] text-et-subtle">
+                {results.length ? `${active + 1}/${results.length}` : '0 条'}
+              </span>
+            )}
+            <button type="button" onClick={() => move(-1)} disabled={!results.length} aria-label="上一个结果" className="et-icon-btn h-6 w-6">
+              <ArrowUp className="h-3.5 w-3.5" />
+            </button>
+            <button type="button" onClick={() => move(1)} disabled={!results.length} aria-label="下一个结果" className="et-icon-btn h-6 w-6">
+              <ArrowDown className="h-3.5 w-3.5" />
+            </button>
+            <button type="button" onClick={closeSearch} aria-label="关闭搜索" className="et-icon-btn h-6 w-6">
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </>
+        ) : (
+          <>
+            <span className="text-[12px] font-medium text-et-muted">对话</span>
+            <span className="font-mono text-[11px] text-et-subtle">
+              {items.filter((i) => i.kind === 'version').length} 个版本
+            </span>
+            <button
+              type="button"
+              onClick={() => setSearchOpen(true)}
+              className="ml-auto inline-flex h-7 items-center gap-1.5 rounded-md border border-et-line px-2 text-[12px] text-et-muted hover:bg-et-elev hover:text-et-fg"
+            >
+              <Search className="h-3.5 w-3.5" />
+              搜索历史
+            </button>
+          </>
+        )}
+      </div>
+
+      {searchOpen && trimmed && (
+        <div className="absolute inset-x-3 top-11 z-20 max-h-72 overflow-y-auto rounded-xl border border-et-line-strong bg-et-elev p-1 shadow-[0_8px_24px_rgba(0,0,0,0.35)]">
+          {results.length === 0 ? (
+            <p className="px-3 py-3 text-[12px] text-et-subtle">没有找到匹配的对话</p>
+          ) : (
+            results.map((r, i) => {
+              const snip = snippet(r.text, r.match.ranges);
+              return (
+                <button
+                  key={r.item.id}
+                  type="button"
+                  onMouseEnter={() => setActive(i)}
+                  onClick={() => {
+                    setActive(i);
+                    jumpTo(r.item.id);
+                  }}
+                  className={cn(
+                    'flex w-full items-start gap-2 rounded-lg px-2.5 py-1.5 text-left',
+                    i === active ? 'bg-et-card' : 'hover:bg-et-card'
                   )}
+                >
+                  <span className="mt-0.5 shrink-0 rounded bg-et-line px-1.5 text-[10px] text-et-muted">{KIND_LABEL[r.item.kind]}</span>
+                  <span className="line-clamp-2 min-w-0 flex-1 break-words text-[12px] leading-[18px] text-et-fg">
+                    <Highlight text={snip.text} query={trimmed} />
+                  </span>
+                </button>
+              );
+            })
+          )}
+        </div>
+      )}
+
+      <div
+        ref={ref}
+        onScroll={(e) => {
+          const el = e.currentTarget;
+          stickRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+        }}
+        className="min-h-0 flex-1 space-y-4 overflow-y-auto px-4 py-4"
+      >
+        {items.map((item) => {
+          let node: React.ReactNode;
+          switch (item.kind) {
+            case 'user':
+              node = (
+                <div className="flex justify-end">
+                  <div className="max-w-[88%] rounded-2xl rounded-br-md bg-brand px-3.5 py-2 text-[13.5px] leading-[21px] text-white">
+                    <p className="whitespace-pre-wrap break-words">
+                      <Highlight text={item.content} query={hq} />
+                    </p>
+                    {(item.references.length > 0 || item.attachments.length > 0 || (item.contexts?.length ?? 0) > 0) && (
+                      <p className="mt-1 font-mono text-[11px] text-white/75">
+                        {item.contexts?.map((c) => `❝${c}`).join(' ')} {item.references.map((r) => `@${r}`).join(' ')}
+                        {item.attachments.length > 0 && ` 📎 ${item.attachments.join('、')}`}
+                      </p>
+                    )}
+                  </div>
                 </div>
-              </div>
-            );
-          case 'activity':
-            return (
-              <div key={item.id} className="flex items-center gap-2 text-[12px] text-et-subtle">
-                <span className="h-px w-3 bg-et-line-strong" />
-                {item.content}
-              </div>
-            );
-          case 'confirm':
-            return <ConfirmCard key={item.id} item={item} onRespond={onRespond} />;
-          case 'error':
-            return (
-              <div key={item.id} className="flex gap-2 rounded-xl border border-danger/40 bg-danger/10 px-3 py-2 text-[12.5px] text-danger">
-                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
-                <span className="whitespace-pre-wrap break-words">{item.content}</span>
-              </div>
-            );
-          case 'usage':
-            return (
-              <div key={item.id} className="rounded-lg border border-et-line-soft bg-et-soft px-3 py-2 font-mono text-[11px] text-et-muted">
-                本轮用量 {item.usage.estimated ? '≈ ' : ''}输入 {item.usage.promptTokens.toLocaleString()} · 输出{' '}
-                {item.usage.completionTokens.toLocaleString()} · 合计 {item.usage.totalTokens.toLocaleString()} tokens
-                {item.usage.estimated && <span className="text-et-subtle">（估算）</span>}
-              </div>
-            );
-          default:
-            return <AgentTurn key={item.id} item={item} />;
-        }
-      })}
+              );
+              break;
+            case 'activity':
+              node = (
+                <div className="flex items-center gap-2 text-[12px] text-et-subtle">
+                  <span className="h-px w-3 shrink-0 bg-et-line-strong" />
+                  <span className="break-words">
+                    <Highlight text={item.content} query={hq} />
+                  </span>
+                </div>
+              );
+              break;
+            case 'confirm':
+              node = <ConfirmCard item={item} onRespond={onRespond} />;
+              break;
+            case 'error':
+              node = (
+                <div className="flex gap-2 rounded-xl border border-danger/40 bg-danger/10 px-3 py-2 text-[12.5px] text-danger">
+                  <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+                  <span className="whitespace-pre-wrap break-words">{item.content}</span>
+                </div>
+              );
+              break;
+            case 'version':
+              node = <VersionCard meta={item.meta} actions={versionActions} query={hq} />;
+              break;
+            default:
+              node = <AgentTurn item={item} query={hq} />;
+          }
+          return (
+            <div
+              key={item.id}
+              data-item-id={item.id}
+              className={cn(
+                'rounded-xl transition-shadow duration-300',
+                flashId === item.id && 'ring-2 ring-yellow-400 ring-offset-2 ring-offset-et-bg'
+              )}
+            >
+              {node}
+            </div>
+          );
+        })}
+      </div>
     </div>
   );
 }

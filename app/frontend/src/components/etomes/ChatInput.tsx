@@ -1,8 +1,8 @@
 import { useRef, useState } from 'react';
-import { ArrowUp, AtSign, FileText, Paperclip, Square, X } from 'lucide-react';
+import { ArrowUp, AtSign, FileText, MousePointerClick, Paperclip, Quote, Square, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
-import type { Attachment, ProjectFile, RunRequest } from '@/lib/etomes/types';
+import type { Attachment, ProjectFile, PromptContext, RunRequest } from '@/lib/etomes/types';
 import { cn } from '@/lib/utils';
 
 const ALLOWED_EXT = new Set(
@@ -17,11 +17,24 @@ interface Props {
   running: boolean;
   files?: ProjectFile[];
   initialValue?: string;
+  contexts?: PromptContext[];
+  onRemoveContext?: (id: string) => void;
+  onClearContexts?: () => void;
   onSubmit: (req: RunRequest) => void;
   onStop: () => void;
 }
 
-export function ChatInput({ variant, running, files = [], initialValue = '', onSubmit, onStop }: Props) {
+export function ChatInput({
+  variant,
+  running,
+  files = [],
+  initialValue = '',
+  contexts = [],
+  onRemoveContext,
+  onClearContexts,
+  onSubmit,
+  onStop,
+}: Props) {
   const [text, setText] = useState(initialValue);
   const [references, setReferences] = useState<string[]>([]);
   const [attachments, setAttachments] = useState<Attachment[]>([]);
@@ -32,7 +45,8 @@ export function ChatInput({ variant, running, files = [], initialValue = '', onS
 
   const send = () => {
     if (!canSend) return;
-    onSubmit({ prompt: text.trim(), references, attachments });
+    onSubmit({ prompt: text.trim(), references, attachments, contexts });
+    onClearContexts?.();
     setText('');
     setReferences([]);
     setAttachments([]);
@@ -72,7 +86,7 @@ export function ChatInput({ variant, running, files = [], initialValue = '', onS
   const toggleRef = (path: string) =>
     setReferences((prev) => (prev.includes(path) ? prev.filter((p) => p !== path) : [...prev, path].slice(0, 8)));
 
-  const chips = references.length > 0 || attachments.length > 0;
+  const chips = references.length > 0 || attachments.length > 0 || contexts.length > 0;
 
   return (
     <div>
@@ -84,6 +98,24 @@ export function ChatInput({ variant, running, files = [], initialValue = '', onS
       >
         {chips && (
           <div className="mb-2 flex flex-wrap gap-1.5">
+            {contexts.map((c) => (
+              <span
+                key={c.id}
+                title={c.content}
+                className="inline-flex max-w-full items-center gap-1 rounded-full border border-cyanx/40 bg-cyanx/10 px-2 py-0.5 text-[11px] text-et-fg"
+              >
+                {c.kind === 'quote' ? <Quote className="h-3 w-3 shrink-0" /> : <MousePointerClick className="h-3 w-3 shrink-0" />}
+                <span className="truncate">{c.label}</span>
+                <button
+                  type="button"
+                  aria-label={`移除引用 ${c.label}`}
+                  onClick={() => onRemoveContext?.(c.id)}
+                  className="shrink-0 text-et-subtle hover:text-et-fg"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              </span>
+            ))}
             {references.map((p) => (
               <span key={p} className="inline-flex items-center gap-1 rounded-full border border-brand/40 bg-brand/10 px-2 py-0.5 font-mono text-[11px] text-et-fg">
                 @{p}

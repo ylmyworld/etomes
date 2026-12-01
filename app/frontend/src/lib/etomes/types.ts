@@ -64,10 +64,34 @@ export interface Attachment {
   content: string;
 }
 
+export interface PromptContext {
+  id: string;
+  kind: 'quote' | 'element';
+  label: string;
+  content: string;
+}
+
 export interface RunRequest {
   prompt: string;
   references?: string[];
   attachments?: Attachment[];
+  contexts?: PromptContext[];
+}
+
+export type VersionRating = 'up' | 'down' | null;
+export type VersionSource = 'ai' | 'restore' | 'edit';
+
+export interface VersionMeta {
+  id: number;
+  iteration: number;
+  prompt: string;
+  brief?: string | null;
+  createdAt: string;
+  usage: TokenUsage;
+  changeStats: { files: number; additions: number; deletions: number } | null;
+  durationMs: number | null;
+  rating: VersionRating;
+  source: VersionSource | null;
 }
 
 export type AgentRole = 'mike' | 'alex';
@@ -80,7 +104,14 @@ export interface AgentStep {
 }
 
 export type TimelineItem =
-  | { kind: 'user'; id: string; content: string; references: string[]; attachments: string[] }
+  | {
+      kind: 'user';
+      id: string;
+      content: string;
+      references: string[];
+      attachments: string[];
+      contexts?: string[];
+    }
   | { kind: 'activity'; id: string; content: string }
   | {
       kind: 'agent';
@@ -98,7 +129,7 @@ export type TimelineItem =
       revision?: string;
     }
   | { kind: 'error'; id: string; content: string }
-  | { kind: 'usage'; id: string; usage: TokenUsage };
+  | { kind: 'version'; id: string; meta: VersionMeta };
 
 export type ConfirmResult = { accepted: true; revision?: undefined } | { accepted: false; revision: string };
 

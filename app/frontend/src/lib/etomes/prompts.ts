@@ -1,4 +1,4 @@
-import type { Attachment, ProjectFile } from './types';
+import type { Attachment, ProjectFile, PromptContext } from './types';
 import type { ChatMsg } from './llm';
 
 export const MIKE_SYSTEM = `你是 Mike，Etomes 团队的产品经理。请把用户的需求拆解成一份结构清晰、内容具体的产品 brief，交给工程师 Alex 直接实现。
@@ -60,6 +60,19 @@ function attachmentBlock(attachments: Attachment[]): string {
   return (
     '\n\n【用户附件】\n' +
     attachments.map((a) => `### ${a.name}\n\`\`\`\n${a.content}\n\`\`\``).join('\n\n')
+  );
+}
+
+export function contextBlock(contexts: PromptContext[]): string {
+  if (!contexts.length) return '';
+  return (
+    '\n\n【用户引用的上下文】\n' +
+    contexts
+      .map(
+        (c, i) =>
+          `${i + 1}. ${c.kind === 'quote' ? '引用的历史对话' : '在预览中选中的元素'}（${c.label}）\n${c.content}`
+      )
+      .join('\n\n')
   );
 }
 

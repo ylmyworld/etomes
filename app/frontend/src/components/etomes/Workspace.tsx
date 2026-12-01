@@ -1,19 +1,38 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { AlertTriangle, Check, Code2, ExternalLink, Eye, Loader2, RotateCw, Share2, Sparkles } from 'lucide-react';
+import {
+  AlertTriangle,
+  Check,
+  Code2,
+  ExternalLink,
+  Eye,
+  Loader2,
+  RotateCw,
+  Share2,
+  Sparkles,
+  SquareDashedMousePointer,
+  Type,
+  X,
+} from 'lucide-react';
+import { toast } from 'sonner';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { usePipeline } from '@/hooks/usePipeline';
+import { errorMessage, studioApi } from '@/lib/etomes/api';
 import { HERO_EXAMPLES } from '@/lib/etomes/templates';
-import type { TokenUsage } from '@/lib/etomes/types';
+import type { AppVersion, PromptContext, TokenUsage, VersionMeta, VersionRating } from '@/lib/etomes/types';
 import { cn } from '@/lib/utils';
-import { AgentTheater } from './AgentTheater';
+import { AgentTheater, type VersionActions } from './AgentTheater';
 import { AppSidebar, Logo } from './AppSidebar';
 import { ChatInput } from './ChatInput';
 import { CodeView } from './CodeView';
-import { PreviewFrame } from './PreviewFrame';
+import { PreviewFrame, type EditorEvent, type EditorMode } from './PreviewFrame';
 import { ThemeToggle } from './ThemeToggle';
 
 const MAX_HEAL_CHARS = 3000;
+const MAX_CONTEXTS = 5;
+
+const ctxId = () => Math.random().toString(36).slice(2, 10);
+const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n)}…` : s);
 
 function formatTokens(n: number): string {
   return n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n);
@@ -50,13 +69,62 @@ export function TopBarShell({ children }: { children?: React.ReactNode }) {
   );
 }
 
+function EditorToolButton({
+  label,
+  active,
+  disabled,
+  onClick,
+  children,
+}: {
+  label: string;
+  active: boolean;
+  disabled?: boolean;
+  onClick: () => void;
+  children: React.ReactNode;
+}) {
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <button
+          type="button"
+          onClick={onClick}
+          disabled={disabled}
+          aria-label={label}
+          aria-pressed={active}
+          className={cn(
+            'grid h-7 w-7 place-items-center rounded-md transition-colors disabled:pointer-events-none disabled:opacity-35',
+            active ? 'bg-brand text-white' : 'text-et-muted hover:bg-et-elev hover:text-et-fg'
+          )}
+        >
+          {children}
+        </button>
+      </TooltipTrigger>
+      <TooltipContent>{label}</TooltipContent>
+    </Tooltip>
+  );
+}
+
 interface Props {
   appId?: number;
   initialPrompt?: string;
 }
 
 export function Workspace({ appId, initialPrompt = '' }: Props) {
-  const { items, project, running, loading, loadError, awaitingConfirm, run, stop, load, respond } = usePipeline((id) => {
+  const {
+    items,
+    project,
+    running,
+    loading,
+    loadError,
+    awaitingConfirm,
+    run,
+    stop,
+    load,
+    respond,
+    restore,
+    applyEdit,
+    rate,
+  } = usePipeline((id) => {
     window.history.replaceState(window.history.state, '', `/studio/${id}`);
   });
   const [tab, setTab] = useState<'preview' | 'code'>('preview');
@@ -64,6 +132,10 @@ export function Workspace({ appId, initialPrompt = '' }: Props) {
   const [reloadKey, setReloadKey] = useState(0);
   const [titleOverride, setTitleOverride] = useState<{ id: number; title: string } | null>(null);
   const [previewError, setPreviewError] = useState<{ versionId: number; message: string; healing: boolean } | null>(null);
+  const [contexts, setContexts] = useState<PromptContext[]>([]);
+  const [editorMode, setEditorMode] = useState<EditorMode>('off');
+  const [viewing, setViewing] = useState<{ meta: VersionMeta; version: AppVersion } | null>(null);
+  const [viewLoadingId, setViewLoadingId] = useState<number | null>(null);
   const healedRef = useRef<Set<number>>(new Set());
   const pendingHealRef = useRef<{ versionId: number; message: string } | null>(null);
   const runningRef = useRef(running);
@@ -78,6 +150,14 @@ export function Workspace({ appId, initialPrompt = '' }: Props) {
     window.addEventListener('etomes:app-renamed', onRename);
     return () => window.removeEventListener('etomes:app-renamed', onRename);
   }, []);
+
+  // A new latest version always returns the preview to the current version.
+  useEffect(() => {
+    setViewing(null);
+  }, [project.versionId]);
+
+  const isViewingHistory = viewing !== null && viewing.meta.id !== project.versionId;
+  const effectiveMode: EditorMode = tab === 'preview' && !isViewingHistory && !running ? editorMode : 'off';
 
   const triggerHeal = useCallback(
     (versionId: number, message: string) => {
@@ -94,14 +174,14 @@ export function Workspace({ appId, initialPrompt = '' }: Props) {
   const handlePreviewError = useCallback(
     (versionId: number, message: string) => {
       setPreviewError((prev) => (prev?.versionId === versionId ? prev : { versionId, message, healing: false }));
-      if (healedRef.current.has(versionId)) return;
+      if (healedRef.current.has(versionId) || versionId !== project.versionId) return;
       if (runningRef.current) {
         pendingHealRef.current = { versionId, message };
         return;
       }
       triggerHeal(versionId, message);
     },
-    [triggerHeal]
+    [project.versionId, triggerHeal]
   );
 
   useEffect(() => {
@@ -110,6 +190,89 @@ export function Workspace({ appId, initialPrompt = '' }: Props) {
     pendingHealRef.current = null;
     if (pending && pending.versionId === project.versionId) triggerHeal(pending.versionId, pending.message);
   }, [running, project.versionId, triggerHeal]);
+
+  const addContext = useCallback((ctx: Omit<PromptContext, 'id'>) => {
+    setContexts((prev) => {
+      if (prev.some((c) => c.kind === ctx.kind && c.content === ctx.content)) return prev;
+      if (prev.length >= MAX_CONTEXTS) {
+        toast.warning(`最多引用 ${MAX_CONTEXTS} 条上下文`);
+        return prev;
+      }
+      return [...prev, { ...ctx, id: ctxId() }];
+    });
+  }, []);
+
+  const handleEditorEvent = useCallback(
+    async (event: EditorEvent) => {
+      if (event.type === 'element-selected') {
+        const label = `<${event.tag}>${event.text ? ` ${clip(event.text, 18)}` : ''}`;
+        addContext({
+          kind: 'element',
+          label,
+          content: `选择器：${event.selector}\n可见文本：${event.text || '（无）'}\nHTML 片段：${event.html}`,
+        });
+        toast.success('已将选中元素加入输入框，描述你想如何修改它');
+        return;
+      }
+      if (event.type === 'text-edit-unsupported') {
+        toast.info('请点击只包含文字的元素进行修改；复杂元素可用“选择元素”后描述修改');
+        return;
+      }
+      const result = await applyEdit(event.oldText, event.newText);
+      if (result === 'saved') {
+        toast.success('文本已修改并保存为新版本');
+      } else if (result === 'busy') {
+        toast.warning('正在生成中，请稍后再修改');
+        setReloadKey((k) => k + 1);
+      } else if (result === 'fallback') {
+        toast.info('无法直接定位源码，已交给 Alex 修改');
+        setEditorMode('off');
+        run({ prompt: `把页面中的文本「${event.oldText}」修改为「${event.newText}」，其他内容保持不变。` });
+      } else {
+        setReloadKey((k) => k + 1);
+      }
+    },
+    [addContext, applyEdit, run]
+  );
+
+  const versionActions: VersionActions = {
+    latestVersionId: project.versionId,
+    viewingVersionId: isViewingHistory ? viewing!.meta.id : project.versionId,
+    busy: running,
+    onPreview: async (meta: VersionMeta) => {
+      setTab('preview');
+      if (meta.id === project.versionId) {
+        setViewing(null);
+        return;
+      }
+      setViewLoadingId(meta.id);
+      try {
+        const version = await studioApi<AppVersion>(`/versions/${meta.id}`);
+        setViewing({ meta, version });
+        setEditorMode('off');
+      } catch (error) {
+        toast.error('加载版本失败', { description: errorMessage(error) });
+      } finally {
+        setViewLoadingId(null);
+      }
+    },
+    onRestore: async (meta: VersionMeta) => {
+      if (!window.confirm(`确定回退到版本 ${meta.iteration} 吗？将以该版本内容创建一个新版本，现有版本不会被删除。`)) return;
+      const ok = await restore(meta);
+      if (ok) toast.success(`已回退到版本 ${meta.iteration}`);
+    },
+    onRate: async (meta: VersionMeta, rating: VersionRating) => {
+      const ok = await rate(meta, rating);
+      if (!ok) toast.error('反馈保存失败');
+    },
+    onQuote: (meta: VersionMeta) => {
+      addContext({
+        kind: 'quote',
+        label: `版本 ${meta.iteration}：${clip(meta.prompt.split('\n')[0], 16)}`,
+        content: `版本 ${meta.iteration} 的需求：${meta.prompt}`,
+      });
+    },
+  };
 
   const publicUrl = project.appId ? `${window.location.origin}/preview/${project.appId}` : '';
   const title = titleOverride && titleOverride.id === project.appId ? titleOverride.title : project.title;
@@ -125,8 +288,10 @@ export function Workspace({ appId, initialPrompt = '' }: Props) {
   };
 
   const started = items.length > 0 || appId !== undefined;
-  const changes = project.changes;
-  const visibleError = previewError && previewError.versionId === project.versionId ? previewError : null;
+  const shownVersionId = isViewingHistory ? viewing!.version.id : project.versionId;
+  const shownFiles = isViewingHistory ? viewing!.version.files : project.files;
+  const changes = isViewingHistory ? viewing!.version.changes ?? null : project.changes;
+  const visibleError = previewError && previewError.versionId === shownVersionId ? previewError : null;
 
   return (
     <div className="flex h-screen overflow-hidden bg-et-bg text-et-fg">
@@ -218,9 +383,18 @@ export function Workspace({ appId, initialPrompt = '' }: Props) {
         ) : (
           <div className="flex min-h-0 flex-1 flex-col md:flex-row">
             <section className="flex h-[55%] min-h-0 flex-col border-b border-et-line-soft md:h-auto md:w-[320px] md:border-b-0 md:border-r lg:w-[340px] xl:w-[380px]">
-              <AgentTheater items={items} onRespond={respond} />
-              <div className="shrink-0 px-3 pb-3">
-                <ChatInput variant="dock" running={running} files={project.files} onSubmit={run} onStop={stop} />
+              <AgentTheater items={items} onRespond={respond} versionActions={versionActions} />
+              <div className="shrink-0 px-3 pb-3 pt-2">
+                <ChatInput
+                  variant="dock"
+                  running={running}
+                  files={project.files}
+                  contexts={contexts}
+                  onRemoveContext={(id) => setContexts((prev) => prev.filter((c) => c.id !== id))}
+                  onClearContexts={() => setContexts([])}
+                  onSubmit={run}
+                  onStop={stop}
+                />
               </div>
             </section>
 
@@ -247,10 +421,32 @@ export function Workspace({ appId, initialPrompt = '' }: Props) {
                     </button>
                   ))}
                 </div>
-                {tab === 'preview' && project.versionId && (
-                  <button type="button" onClick={() => setReloadKey((k) => k + 1)} aria-label="刷新预览" title="刷新预览" className="et-icon-btn">
-                    <RotateCw className="h-3.5 w-3.5" />
-                  </button>
+                {tab === 'preview' && shownVersionId && (
+                  <>
+                    <button type="button" onClick={() => setReloadKey((k) => k + 1)} aria-label="刷新预览" title="刷新预览" className="et-icon-btn">
+                      <RotateCw className="h-3.5 w-3.5" />
+                    </button>
+                    {!isViewingHistory && (
+                      <div className="flex items-center gap-0.5 rounded-lg border border-et-line bg-et-card p-0.5">
+                        <EditorToolButton
+                          label="选择元素"
+                          active={effectiveMode === 'select'}
+                          disabled={running}
+                          onClick={() => setEditorMode((m) => (m === 'select' ? 'off' : 'select'))}
+                        >
+                          <SquareDashedMousePointer className="h-3.5 w-3.5" />
+                        </EditorToolButton>
+                        <EditorToolButton
+                          label="修改文本"
+                          active={effectiveMode === 'text'}
+                          disabled={running}
+                          onClick={() => setEditorMode((m) => (m === 'text' ? 'off' : 'text'))}
+                        >
+                          <Type className="h-3.5 w-3.5" />
+                        </EditorToolButton>
+                      </div>
+                    )}
+                  </>
                 )}
                 <div className="ml-auto truncate font-mono text-[11px] text-et-subtle">
                   {awaitingConfirm ? (
@@ -271,29 +467,63 @@ export function Workspace({ appId, initialPrompt = '' }: Props) {
                 </div>
               </div>
 
+              {isViewingHistory && (
+                <div className="flex shrink-0 items-center gap-2 border-b border-brand/30 bg-brand/10 px-3 py-1.5 text-[12px] text-et-fg">
+                  <Eye className="h-3.5 w-3.5 text-brand" />
+                  正在查看历史版本 {viewing!.meta.iteration}（只读）
+                  <button
+                    type="button"
+                    onClick={() => setViewing(null)}
+                    className="ml-auto inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-brand hover:bg-brand/15"
+                  >
+                    <X className="h-3 w-3" />
+                    返回当前版本
+                  </button>
+                </div>
+              )}
+
+              {effectiveMode !== 'off' && (
+                <div className="shrink-0 border-b border-et-line-soft bg-et-soft px-3 py-1.5 text-[12px] text-et-muted">
+                  {effectiveMode === 'select'
+                    ? '点击预览中的任意元素，将其加入输入框作为修改上下文'
+                    : '点击预览中的文字直接编辑，回车保存、Esc 取消；保存后生成新版本'}
+                </div>
+              )}
+
+              {viewLoadingId !== null && (
+                <div className="flex shrink-0 items-center gap-2 border-b border-et-line-soft px-3 py-1.5 text-[12px] text-et-muted">
+                  <Loader2 className="h-3 w-3 animate-spin" />
+                  正在加载版本…
+                </div>
+              )}
+
               {visibleError && (
                 <div className="flex shrink-0 items-start gap-2 border-b border-danger/30 bg-danger/10 px-3 py-2 text-[12px] text-danger">
                   <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
                   <span className="line-clamp-2 flex-1 whitespace-pre-wrap break-all">{visibleError.message}</span>
-                  <span className="shrink-0 text-et-muted">
-                    {visibleError.healing || healedRef.current.has(visibleError.versionId)
-                      ? '已自动请求修复一次'
-                      : '生成结束后将自动修复'}
-                  </span>
+                  {!isViewingHistory && (
+                    <span className="shrink-0 text-et-muted">
+                      {visibleError.healing || healedRef.current.has(visibleError.versionId)
+                        ? '已自动请求修复一次'
+                        : '生成结束后将自动修复'}
+                    </span>
+                  )}
                 </div>
               )}
 
               <div className="min-h-0 flex-1">
-                {project.versionId ? (
+                {shownVersionId ? (
                   tab === 'preview' ? (
                     <PreviewFrame
-                      versionId={project.versionId}
-                      files={project.files}
+                      versionId={shownVersionId}
+                      files={shownFiles}
                       reloadKey={reloadKey}
+                      editorMode={effectiveMode}
                       onError={handlePreviewError}
+                      onEditorEvent={handleEditorEvent}
                     />
                   ) : (
-                    <CodeView key={project.versionId} title={title} files={project.files} changes={changes} />
+                    <CodeView key={shownVersionId} title={title} files={shownFiles} changes={changes} />
                   )
                 ) : (
                   <div className="grid h-full place-items-center px-6 text-center text-[13px] text-et-subtle">

@@ -14,8 +14,10 @@ import {
   buildAlexIterateMessages,
   buildAlexNewMessages,
   buildMikeMessages,
+  contextBlock,
   fallbackBrief,
 } from '@/lib/etomes/prompts';
+import { applyTextEdit } from '@/lib/etomes/visualEdit';
 import {
   EMPTY_PROJECT,
   type AgentRole,
@@ -23,10 +25,14 @@ import {
   type AppRecord,
   type AppVersion,
   type ConfirmResult,
+  type ProjectFile,
   type ProjectState,
   type RunRequest,
   type TimelineItem,
   type TokenUsage,
+  type VersionMeta,
+  type VersionRating,
+  type VersionSource,
 } from '@/lib/etomes/types';
 
 interface MemoryResponse {
@@ -36,12 +42,21 @@ interface MemoryResponse {
   compressed: boolean;
 }
 
+type SavedVersion = AppVersion & {
+  durationMs: number | null;
+  rating: VersionRating;
+  source: VersionSource | null;
+};
+
 interface SaveResponse {
   app: AppRecord;
-  version: AppVersion;
+  version: SavedVersion;
 }
 
+export type TextEditResult = 'saved' | 'fallback' | 'busy' | 'failed';
+
 const uid = () => Math.random().toString(36).slice(2, 10);
+const ZERO_USAGE: TokenUsage = { promptTokens: 0, completionTokens: 0, totalTokens: 0, estimated: false };
 
 function projectFromVersion(app: AppRecord, version: AppVersion): ProjectState {
   return {
@@ -54,6 +69,41 @@ function projectFromVersion(app: AppRecord, version: AppVersion): ProjectState {
     changes: version.changes ?? null,
     usage: version.usage && version.usage.totalTokens > 0 ? version.usage : null,
   };
+}
+
+function metaFromSaved(version: SavedVersion, usage: TokenUsage): VersionMeta {
+  const changes = version.changes;
+  return {
+    id: version.id,
+    iteration: version.iteration,
+    prompt: version.prompt,
+    brief: version.brief,
+    createdAt: version.createdAt,
+    usage,
+    changeStats: changes
+      ? { files: changes.files.length, additions: changes.additions, deletions: changes.deletions }
+      : null,
+    durationMs: version.durationMs,
+    rating: version.rating,
+    source: version.source,
+  };
+}
+
+/** Rebuild the full conversation from persisted versions so it stays searchable after reload. */
+function timelineFromVersions(versions: VersionMeta[]): TimelineItem[] {
+  const items: TimelineItem[] = [];
+  for (const v of versions) {
+    if (v.source === 'restore' || v.source === 'edit') {
+      items.push({ kind: 'activity', id: `a-${v.id}`, content: v.prompt });
+    } else {
+      items.push({ kind: 'user', id: `u-${v.id}`, content: v.prompt, references: [], attachments: [] });
+      if (v.iteration === 1 && v.brief) {
+        items.push({ kind: 'agent', id: `m-${v.id}`, role: 'mike', content: v.brief, streaming: false, steps: [] });
+      }
+    }
+    items.push({ kind: 'version', id: `v-${v.id}`, meta: v });
+  }
+  return items;
 }
 
 export function usePipeline(onCreated?: (appId: number) => void) {
@@ -84,6 +134,14 @@ export function usePipeline(onCreated?: (appId: number) => void) {
   const patchConfirm = useCallback(
     (id: string, data: Partial<Extract<TimelineItem, { kind: 'confirm' }>>) =>
       setItems((prev) => prev.map((it) => (it.kind === 'confirm' && it.id === id ? { ...it, ...data } : it))),
+    []
+  );
+
+  const patchVersion = useCallback(
+    (versionId: number, data: Partial<VersionMeta>) =>
+      setItems((prev) =>
+        prev.map((it) => (it.kind === 'version' && it.meta.id === versionId ? { ...it, meta: { ...it.meta, ...data } } : it))
+      ),
     []
   );
 
@@ -147,36 +205,31 @@ export function usePipeline(onCreated?: (appId: number) => void) {
     [patchAgent, push]
   );
 
+  const applySaved = useCallback(
+    (saved: SaveResponse, usage: TokenUsage) => {
+      const { app, version } = saved;
+      setProject({ ...projectFromVersion(app, version), usage: usage.totalTokens > 0 ? usage : null });
+      push({ kind: 'version', id: `v-${version.id}`, meta: metaFromSaved(version, usage) });
+      notifyAppsChanged();
+    },
+    [push]
+  );
+
   const load = useCallback(async (appId: number) => {
     setLoading(true);
     setLoadError(null);
     try {
-      const app = await studioApi<AppRecord>(`/apps/${appId}`);
+      const [app, versions] = await Promise.all([
+        studioApi<AppRecord>(`/apps/${appId}`),
+        studioApi<VersionMeta[]>(`/apps/${appId}/versions`),
+      ]);
       const version = app.latestVersion;
       if (!version) {
         setLoadError('该应用还没有可用版本');
         return;
       }
       setProject(projectFromVersion(app, version));
-      const restored: TimelineItem[] = [
-        { kind: 'user', id: uid(), content: version.prompt, references: [], attachments: [] },
-        { kind: 'activity', id: uid(), content: `已加载最新版本 v${version.iteration}（历史时间线不恢复）` },
-      ];
-      if (version.brief) {
-        restored.push({ kind: 'agent', id: uid(), role: 'mike', content: version.brief, streaming: false, steps: [] });
-      }
-      restored.push({
-        kind: 'agent',
-        id: uid(),
-        role: 'alex',
-        content: `FILE: index.html\n\`\`\`html\n${version.html.slice(0, 300)}\n\`\`\``,
-        streaming: false,
-        steps: [{ id: uid(), type: 'tool', text: 'render_preview', detail: `v${version.iteration}` }],
-      });
-      if (version.usage && version.usage.totalTokens > 0) {
-        restored.push({ kind: 'usage', id: uid(), usage: version.usage });
-      }
-      setItems(restored);
+      setItems(timelineFromVersions(versions));
     } catch (error) {
       setLoadError(errorMessage(error));
     } finally {
@@ -184,12 +237,94 @@ export function usePipeline(onCreated?: (appId: number) => void) {
     }
   }, []);
 
+  /** Persist a full file set directly (restore / visual edit) as a new immutable version. */
+  const commitFiles = useCallback(
+    async (files: ProjectFile[], prompt: string, source: VersionSource, startedAt: number): Promise<boolean> => {
+      const current = projectRef.current;
+      if (!current.appId) return false;
+      try {
+        const saved = await studioApi<SaveResponse>('/versions', 'POST', {
+          appId: current.appId,
+          prompt,
+          files,
+          brief: current.brief,
+          usage: ZERO_USAGE,
+          durationMs: Date.now() - startedAt,
+          source,
+        });
+        activity(prompt);
+        applySaved(saved, ZERO_USAGE);
+        return true;
+      } catch (error) {
+        push({ kind: 'error', id: uid(), content: `保存失败：${errorMessage(error)}` });
+        return false;
+      }
+    },
+    [activity, applySaved, push]
+  );
+
+  const withBusy = useCallback(async <T,>(fn: () => Promise<T>, busy: T): Promise<T> => {
+    if (runningRef.current) return busy;
+    runningRef.current = true;
+    setRunning(true);
+    try {
+      return await fn();
+    } finally {
+      runningRef.current = false;
+      setRunning(false);
+    }
+  }, []);
+
+  const restore = useCallback(
+    (meta: VersionMeta) =>
+      withBusy(async () => {
+        const startedAt = Date.now();
+        try {
+          const version = await studioApi<AppVersion>(`/versions/${meta.id}`);
+          return await commitFiles(version.files, `回退到版本 ${meta.iteration}`, 'restore', startedAt);
+        } catch (error) {
+          push({ kind: 'error', id: uid(), content: `回退失败：${errorMessage(error)}` });
+          return false;
+        }
+      }, false),
+    [commitFiles, push, withBusy]
+  );
+
+  const applyEdit = useCallback(
+    (oldText: string, newText: string) =>
+      withBusy<TextEditResult>(async () => {
+        const startedAt = Date.now();
+        const files = applyTextEdit(projectRef.current.files, oldText, newText);
+        if (!files) return 'fallback';
+        const label = (s: string) => (s.length > 24 ? `${s.slice(0, 24)}…` : s);
+        const ok = await commitFiles(files, `直接修改文本：「${label(oldText)}」→「${label(newText)}」`, 'edit', startedAt);
+        return ok ? 'saved' : 'failed';
+      }, 'busy'),
+    [commitFiles, withBusy]
+  );
+
+  const rate = useCallback(
+    async (meta: VersionMeta, rating: VersionRating) => {
+      const next = meta.rating === rating ? null : rating;
+      patchVersion(meta.id, { rating: next });
+      try {
+        await studioApi(`/versions/${meta.id}/rating`, 'PATCH', { rating: next });
+        return true;
+      } catch {
+        patchVersion(meta.id, { rating: meta.rating });
+        return false;
+      }
+    },
+    [patchVersion]
+  );
+
   const run = useCallback(
     async (req: RunRequest) => {
       const prompt = req.prompt.trim();
       if (!prompt || runningRef.current) return;
       runningRef.current = true;
       setRunning(true);
+      const startedAt = Date.now();
       const controller = new AbortController();
       abortRef.current = controller;
       const { signal } = controller;
@@ -202,6 +337,8 @@ export function usePipeline(onCreated?: (appId: number) => void) {
       const references = isIterate
         ? [...new Set(req.references ?? [])].filter((p) => current.files.some((f) => f.path === p)).slice(0, 8)
         : [];
+      const contexts = (req.contexts ?? []).slice(0, 5);
+      const aiPrompt = prompt + contextBlock(contexts);
 
       push({
         kind: 'user',
@@ -209,6 +346,7 @@ export function usePipeline(onCreated?: (appId: number) => void) {
         content: prompt,
         references,
         attachments: attachments.map((a) => a.name),
+        contexts: contexts.map((c) => c.label),
       });
 
       let promptChars = 0;
@@ -224,7 +362,7 @@ export function usePipeline(onCreated?: (appId: number) => void) {
           try {
             const res = await streamChat({
               model: MIKE_MODEL,
-              messages: buildMikeMessages(prompt, attachments),
+              messages: buildMikeMessages(aiPrompt, attachments),
               maxTokens: MIKE_MAX_TOKENS,
               agent: 'Mike',
               signal,
@@ -267,6 +405,7 @@ export function usePipeline(onCreated?: (appId: number) => void) {
         } else {
           activity(`开始第 ${current.iteration + 1} 轮迭代`);
           if (references.length) activity(`重点引用文件：${references.join('、')}`);
+          if (contexts.length) activity(`附带 ${contexts.length} 条引用上下文`);
           activity('正在整理历史记忆…');
           try {
             const mem = await studioApi<MemoryResponse>('/memory', 'POST', { appId: current.appId });
@@ -283,8 +422,8 @@ export function usePipeline(onCreated?: (appId: number) => void) {
         activity(isIterate ? 'Alex 基于最新完整代码修改工程' : 'Alex 开始编写完整工程');
         const alex = startAgent('alex', isIterate ? '读取当前完整工程与修改要求' : '阅读 Mike 的产品 brief');
         const messages = isIterate
-          ? buildAlexIterateMessages({ prompt, brief, attachments, memory, references, files: current.files })
-          : buildAlexNewMessages(prompt, brief ?? fallbackBrief(prompt), attachments, userRevised);
+          ? buildAlexIterateMessages({ prompt: aiPrompt, brief, attachments, memory, references, files: current.files })
+          : buildAlexNewMessages(aiPrompt, brief ?? fallbackBrief(prompt), attachments, userRevised);
         let raw: string;
         try {
           const res = await streamChat({
@@ -313,9 +452,11 @@ export function usePipeline(onCreated?: (appId: number) => void) {
           totalTokens: estimateTokens(promptChars) + estimateTokens(completionChars),
           estimated: true,
         };
-        const promptRecord = attachments.length
-          ? `${prompt}\n[附件] ${attachments.map((a) => a.name).join('、')}`
-          : prompt;
+        const notes = [
+          contexts.length ? `[引用] ${contexts.map((c) => c.label).join('、')}` : '',
+          attachments.length ? `[附件] ${attachments.map((a) => a.name).join('、')}` : '',
+        ].filter(Boolean);
+        const promptRecord = [prompt, ...notes].join('\n');
 
         let saved: SaveResponse;
         try {
@@ -325,6 +466,8 @@ export function usePipeline(onCreated?: (appId: number) => void) {
             rawOutput: raw,
             brief,
             usage,
+            durationMs: Date.now() - startedAt,
+            source: 'ai',
           });
         } catch (error) {
           patchAgent(alex.id, (a) => ({ ...a, failed: true }));
@@ -334,13 +477,7 @@ export function usePipeline(onCreated?: (appId: number) => void) {
         const { app, version } = saved;
         addStep(alex.id, { type: 'tool', text: 'write_file', detail: `${version.files.length} 个文件已写入 v${version.iteration}` });
         addStep(alex.id, { type: 'tool', text: 'render_preview', detail: `构建预览 v${version.iteration}` });
-        setProject({ ...projectFromVersion(app, version), usage });
-        const changes = version.changes;
-        if (changes) {
-          activity(`本轮变更 ${changes.files.length} 个文件 · +${changes.additions} −${changes.deletions}`);
-        }
-        push({ kind: 'usage', id: uid(), usage });
-        notifyAppsChanged();
+        applySaved(saved, usage);
         if (!isIterate) onCreatedRef.current?.(app.id);
       } catch (error) {
         if (error instanceof AbortedError || signal.aborted) {
@@ -354,12 +491,26 @@ export function usePipeline(onCreated?: (appId: number) => void) {
         setRunning(false);
       }
     },
-    [activity, addStep, patchAgent, push, startAgent, waitForConfirm]
+    [activity, addStep, applySaved, patchAgent, push, startAgent, waitForConfirm]
   );
 
   const stop = useCallback(() => abortRef.current?.abort(), []);
 
   const awaitingConfirm = items.some((it) => it.kind === 'confirm' && it.status === 'pending');
 
-  return { items, project, running, loading, loadError, awaitingConfirm, run, stop, load, respond };
+  return {
+    items,
+    project,
+    running,
+    loading,
+    loadError,
+    awaitingConfirm,
+    run,
+    stop,
+    load,
+    respond,
+    restore,
+    applyEdit,
+    rate,
+  };
 }

@@ -1,0 +1,41 @@
+{
+  "title": "version_stats",
+  "type": "object",
+  "properties": {
+    "id": {
+      "type": "integer"
+    },
+    "app_id": {
+      "type": "integer"
+    },
+    "version_id": {
+      "type": "integer",
+      "unique": true
+    },
+    "duration_ms": {
+      "type": "integer"
+    },
+    "rating": {
+      "type": "string"
+    },
+    "source": {
+      "type": "string"
+    },
+    "created_at": {
+      "type": "string",
+      "format": "date-time",
+      "read_only": true
+    },
+    "updated_at": {
+      "type": "string",
+      "format": "date-time",
+      "read_only": true
+    }
+  },
+  "required": [
+    "id",
+    "app_id",
+    "version_id"
+  ],
+  "create_only": false
+}
