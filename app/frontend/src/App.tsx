@@ -5,6 +5,7 @@ import { BrowserRouter, Routes, Route } from 'react-router-dom';
 import BlogRoutes from './blog-routes';
 import Index from './pages/Index';
 import Studio from './pages/Studio';
+import Projects from './pages/Projects';
 import Templates from './pages/Templates';
 import PublicPreview from './pages/PublicPreview';
 import AuthCallback from './pages/AuthCallback';
@@ -21,6 +22,7 @@ const AppRoutes = () => (
   <Routes>
     <Route path="/" element={<Index />} />
     <Route path="/studio/:id" element={<Studio />} />
+    <Route path="/projects" element={<Projects />} />
     <Route path="/templates" element={<Templates />} />
     <Route path="/preview/:id" element={<PublicPreview />} />
     {/* <Route path="/blog/*" element={<BlogRoutes />} /> */}

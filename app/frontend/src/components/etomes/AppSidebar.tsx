@@ -1,7 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { formatDistanceToNow } from 'date-fns';
-import { zhCN } from 'date-fns/locale';
 import {
   ChevronDown,
   ChevronRight,
@@ -11,6 +9,7 @@ import {
   FolderPlus,
   Home,
   LayoutGrid,
+  LayoutPanelLeft,
   MoreHorizontal,
   Pencil,
   Plus,
@@ -31,21 +30,13 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { errorMessage, notifyAppsChanged, studioApi } from '@/lib/etomes/api';
+import { formatDateTime } from '@/lib/etomes/time';
 import type { AppRecord, FolderRecord } from '@/lib/etomes/types';
 import { cn } from '@/lib/utils';
 
 interface Props {
   activeAppId: number | null;
   className?: string;
-}
-
-function timeAgo(iso: string): string {
-  if (!iso) return '';
-  try {
-    return formatDistanceToNow(new Date(iso), { addSuffix: true, locale: zhCN });
-  } catch {
-    return '';
-  }
 }
 
 export function Logo() {
@@ -189,7 +180,7 @@ export function AppSidebar({ activeAppId, className }: Props) {
             {app.title}
           </div>
           <div className="truncate font-mono text-[11px] text-et-subtle">
-            v{app.latestIteration} · {timeAgo(app.updatedAt)}
+            <span className={active ? 'text-brand' : undefined}>v{app.latestIteration}</span> · {formatDateTime(app.updatedAt)}
           </div>
         </Link>
         <DropdownMenu>
@@ -275,7 +266,6 @@ export function AppSidebar({ activeAppId, className }: Props) {
     </div>
   );
 
-  const favorites = apps.filter((a) => a.favorite);
   const loose = apps.filter((a) => a.folderId === null);
   const empty = (text: string) => <p className="px-2.5 py-1 text-[12px] text-et-subtle">{text}</p>;
 
@@ -289,15 +279,26 @@ export function AppSidebar({ activeAppId, className }: Props) {
           to="/"
           className={cn(
             'flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-[13px] transition-colors',
-            location.pathname === '/' && activeAppId === null ? 'bg-et-elev text-et-fg' : 'text-et-muted hover:bg-et-card hover:text-et-fg'
+            location.pathname === '/' && activeAppId === null
+              ? 'bg-et-elev text-et-fg'
+              : 'text-et-muted hover:bg-et-card hover:text-et-fg'
           )}
         >
-          <Plus className="h-4 w-4" />
-          新建应用
-        </Link>
-        <Link to="/" className="flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-[13px] text-et-muted hover:bg-et-card hover:text-et-fg">
           <Home className="h-4 w-4" />
           首页
+        </Link>
+        <Link
+          to="/projects"
+          className={cn(
+            'flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-[13px] transition-colors',
+            location.pathname === '/projects'
+              ? 'bg-et-elev text-et-fg'
+              : 'text-et-muted hover:bg-et-card hover:text-et-fg'
+          )}
+        >
+          <LayoutPanelLeft className="h-4 w-4" />
+          项目
+          {apps.length > 0 && <span className="ml-auto font-mono text-[11px] text-et-subtle">{apps.length}</span>}
         </Link>
         <Link
           to="/templates"
@@ -312,7 +313,6 @@ export function AppSidebar({ activeAppId, className }: Props) {
       </nav>
 
       <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-4">
-        {section('fav', '收藏', favorites.length ? favorites.map(renderApp) : empty('还没有收藏的应用'))}
         {section(
           'folders',
           '文件夹',
