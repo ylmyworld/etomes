@@ -13,6 +13,7 @@ last_updated: 2026-12-01T14:59:25Z
 |----|------|----------|--------|------|
 
 ## Progress Log
+- 项目自评与查缺补漏：补 README（功能矩阵/架构/设计取舍/运行与校验/已知限制）、项目页搜索+4 种排序、公开预览加标题栏与返回入口、应用被删除时工作台明确提示；tsc/lint/build 通过
 - 首页示例改为 4 个轻量低 token 样例（计数器/小费计算器/骰子/BMI），模板库新增“轻量样例”分类；tsc/lint/build 通过
 - 修复首页选“构建”进入工作台后变回“计划”：模式/专家/技能存入 localStorage（etomes:input-prefs）在所有输入框共享；tsc/lint/build 通过
 - AI 余额不足单独识别为 BalanceError：不再退化成简化 brief，直接中止本轮并在错误气泡里显示“去充值 Cloud & AI 钱包”跳转按钮；tsc/lint/build 通过

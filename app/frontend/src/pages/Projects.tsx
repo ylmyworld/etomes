@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { Folder, Loader2, MoreHorizontal, Plus, Star, StarOff, Trash2 } from 'lucide-react';
+import { Folder, Loader2, MoreHorizontal, Plus, Search, Star, StarOff, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 import {
   DropdownMenu,
@@ -17,11 +17,21 @@ import type { AppRecord, FolderRecord } from '@/lib/etomes/types';
 import { cn } from '@/lib/utils';
 
 type Tab = 'all' | 'favorite';
+type SortKey = 'updated' | 'created' | 'title' | 'iteration';
+
+const SORT_LABEL: Record<SortKey, string> = {
+  updated: '最近更新',
+  created: '最早创建',
+  title: '按名称',
+  iteration: '版本最多',
+};
 
 export default function Projects() {
   const [apps, setApps] = useState<AppRecord[]>([]);
   const [folders, setFolders] = useState<FolderRecord[]>([]);
   const [tab, setTab] = useState<Tab>('all');
+  const [query, setQuery] = useState('');
+  const [sort, setSort] = useState<SortKey>('updated');
   const [loading, setLoading] = useState(true);
   const navigate = useNavigate();
 
@@ -46,7 +56,19 @@ export default function Projects() {
     return () => window.removeEventListener('etomes:apps-changed', refresh);
   }, [refresh]);
 
-  const list = useMemo(() => (tab === 'favorite' ? apps.filter((a) => a.favorite) : apps), [apps, tab]);
+  const list = useMemo(() => {
+    const keyword = query.trim().toLowerCase();
+    const picked = apps.filter(
+      (a) => (tab !== 'favorite' || a.favorite) && (!keyword || a.title.toLowerCase().includes(keyword))
+    );
+    const sorters: Record<SortKey, (a: AppRecord, b: AppRecord) => number> = {
+      updated: (a, b) => b.updatedAt.localeCompare(a.updatedAt),
+      created: (a, b) => a.createdAt.localeCompare(b.createdAt),
+      title: (a, b) => a.title.localeCompare(b.title, 'zh-Hans-CN'),
+      iteration: (a, b) => b.latestIteration - a.latestIteration,
+    };
+    return [...picked].sort(sorters[sort]);
+  }, [apps, tab, query, sort]);
   const folderName = (id: number | null) => folders.find((f) => f.id === id)?.name;
 
   const toggleFavorite = async (app: AppRecord) => {
@@ -112,6 +134,31 @@ export default function Projects() {
               ))}
             </div>
 
+            <div className="mt-4 flex flex-wrap items-center gap-2">
+              <label className="flex h-9 min-w-[220px] flex-1 items-center gap-2 rounded-lg border border-et-line bg-et-card px-3 focus-within:border-brand sm:max-w-xs">
+                <Search className="h-4 w-4 shrink-0 text-et-subtle" />
+                <input
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  placeholder="搜索项目名称…"
+                  aria-label="搜索项目"
+                  className="min-w-0 flex-1 bg-transparent text-[13px] text-et-fg outline-none placeholder:text-et-subtle"
+                />
+              </label>
+              <select
+                value={sort}
+                onChange={(e) => setSort(e.target.value as SortKey)}
+                aria-label="排序方式"
+                className="h-9 rounded-lg border border-et-line bg-et-card px-2 text-[13px] text-et-fg outline-none focus:border-brand"
+              >
+                {(Object.keys(SORT_LABEL) as SortKey[]).map((k) => (
+                  <option key={k} value={k}>
+                    {SORT_LABEL[k]}
+                  </option>
+                ))}
+              </select>
+            </div>
+
             {loading ? (
               <div className="mt-16 grid place-items-center text-[13px] text-et-muted">
                 <span className="inline-flex items-center gap-2">
@@ -122,7 +169,11 @@ export default function Projects() {
             ) : list.length === 0 ? (
               <div className="mt-16 text-center">
                 <p className="text-[14px] text-et-muted">
-                  {tab === 'favorite' ? '还没有收藏的项目' : '还没有项目，先描述一个想法试试'}
+                  {query.trim()
+                    ? `没有匹配「${query.trim()}」的项目`
+                    : tab === 'favorite'
+                      ? '还没有收藏的项目'
+                      : '还没有项目，先描述一个想法试试'}
                 </p>
                 <Link to="/" className="mt-3 inline-block text-[13px] text-brand hover:underline">
                   去新建应用 →

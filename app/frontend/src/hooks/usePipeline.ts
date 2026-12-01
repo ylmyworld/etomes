@@ -234,7 +234,8 @@ export function usePipeline(onCreated?: (appId: number) => void) {
       setProject(projectFromVersion(app, version));
       setItems(timelineFromVersions(versions));
     } catch (error) {
-      setLoadError(errorMessage(error));
+      const msg = errorMessage(error);
+      setLoadError(msg.includes('不存在') ? '该应用不存在或已被删除' : msg);
     } finally {
       setLoading(false);
     }
