@@ -39,6 +39,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { studioApi } from '@/lib/etomes/api';
 import { copyText } from '@/lib/etomes/clipboard';
 import { fuzzyMatch, type MatchRange } from '@/lib/etomes/fuzzy';
@@ -167,6 +168,8 @@ const SOURCE_LABEL: Record<string, string> = { restore: '回退', edit: '直接�
 
 const FEEDBACK_CATEGORIES = ['结果不符合需求', '代码有错误', '界面问题', '其他'];
 
+const DOWN_REASONS = ['没有按要求实现', '代码报错或白屏', '界面不好看', '响应太慢', '理解错了需求', '其他问题'];
+
 function VersionCard({ meta, actions, query }: { meta: VersionMeta; actions: VersionActions; query: string }) {
   const isLatest = meta.id === actions.latestVersionId;
   const viewing = meta.id === actions.viewingVersionId;
@@ -210,6 +213,42 @@ function VersionCard({ meta, actions, query }: { meta: VersionMeta; actions: Ver
     meta.usage.totalTokens > 0
       ? `${meta.usage.estimated ? '≈ ' : ''}${meta.usage.totalTokens.toLocaleString()} tokens`
       : null;
+
+  const [downOpen, setDownOpen] = useState(false);
+  const [reasons, setReasons] = useState<string[]>([]);
+  const [downNote, setDownNote] = useState('');
+  const [downSending, setDownSending] = useState(false);
+
+  const toggleReason = (reason: string) =>
+    setReasons((prev) => (prev.includes(reason) ? prev.filter((r) => r !== reason) : [...prev, reason]));
+
+  const openDown = () => {
+    setReasons([]);
+    setDownNote('');
+    setDownOpen(true);
+    if (meta.rating !== 'down') actions.onRate(meta, 'down');
+  };
+
+  const submitDown = async () => {
+    const note = downNote.trim();
+    if (!reasons.length && !note) {
+      toast.error('请选择原因或填写说明');
+      return;
+    }
+    setDownSending(true);
+    try {
+      await studioApi(`/versions/${meta.id}/feedback`, 'POST', {
+        category: reasons.length ? reasons.join('、') : '点踩',
+        content: note || reasons.join('、'),
+      });
+      toast.success('感谢反馈', { description: '我们会参考你的意见改进生成结果' });
+      setDownOpen(false);
+    } catch {
+      toast.error('提交失败，请稍后重试');
+    } finally {
+      setDownSending(false);
+    }
+  };
 
   return (
     <div>
@@ -262,9 +301,77 @@ function VersionCard({ meta, actions, query }: { meta: VersionMeta; actions: Ver
         <IconAction label="有帮助" active={meta.rating === 'up'} onClick={() => actions.onRate(meta, 'up')}>
           <ThumbsUp className="h-3.5 w-3.5" />
         </IconAction>
-        <IconAction label="没帮助" active={meta.rating === 'down'} onClick={() => actions.onRate(meta, 'down')}>
-          <ThumbsDown className="h-3.5 w-3.5" />
-        </IconAction>
+        <Popover open={downOpen} onOpenChange={(open) => !downSending && setDownOpen(open)}>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <PopoverTrigger
+                aria-label="没帮助"
+                onClick={(e) => {
+                  if (!downOpen) {
+                    e.preventDefault();
+                    openDown();
+                  }
+                }}
+                className={cn(
+                  'grid h-7 w-7 place-items-center rounded-md transition-colors',
+                  meta.rating === 'down'
+                    ? 'bg-brand/15 text-brand'
+                    : 'text-et-subtle hover:bg-et-elev hover:text-et-fg'
+                )}
+              >
+                <ThumbsDown className="h-3.5 w-3.5" />
+              </PopoverTrigger>
+            </TooltipTrigger>
+            <TooltipContent>没帮助</TooltipContent>
+          </Tooltip>
+          <PopoverContent align="start" className="w-[300px] p-3">
+            <p className="text-[13px] font-medium text-et-fg">哪里做得不好？</p>
+            <p className="mt-0.5 text-[11.5px] text-et-subtle">可多选，帮助我们改进生成效果</p>
+            <div className="mt-2.5 flex flex-wrap gap-1.5">
+              {DOWN_REASONS.map((reason) => (
+                <button
+                  key={reason}
+                  type="button"
+                  onClick={() => toggleReason(reason)}
+                  className={cn(
+                    'rounded-full border px-2.5 py-1 text-[11.5px] transition-colors',
+                    reasons.includes(reason)
+                      ? 'border-brand bg-brand/15 text-brand'
+                      : 'border-et-line text-et-muted hover:text-et-fg'
+                  )}
+                >
+                  {reason}
+                </button>
+              ))}
+            </div>
+            <textarea
+              value={downNote}
+              onChange={(e) => setDownNote(e.target.value.slice(0, 2000))}
+              rows={3}
+              placeholder="补充说明（可选）"
+              className="mt-2.5 w-full resize-none rounded-md border border-et-line bg-transparent px-2.5 py-1.5 text-[12.5px] text-et-fg outline-none placeholder:text-et-subtle focus:border-brand"
+            />
+            <div className="mt-2 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setDownOpen(false)}
+                disabled={downSending}
+                className="rounded-md px-2.5 py-1 text-[12px] text-et-muted hover:text-et-fg disabled:opacity-50"
+              >
+                跳过
+              </button>
+              <button
+                type="button"
+                onClick={submitDown}
+                disabled={downSending}
+                className="inline-flex items-center rounded-md bg-brand px-3 py-1 text-[12px] font-medium text-white hover:bg-brand/90 disabled:opacity-50"
+              >
+                {downSending && <Loader2 className="mr-1.5 h-3 w-3 animate-spin" />}
+                提交
+              </button>
+            </div>
+          </PopoverContent>
+        </Popover>
         <DropdownMenu>
           <Tooltip>
             <TooltipTrigger asChild>
