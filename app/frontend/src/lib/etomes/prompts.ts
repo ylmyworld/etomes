@@ -105,6 +105,16 @@ export function buildAlexNewMessages(
   ];
 }
 
+export function buildAlexBuildMessages(prompt: string, attachments: Attachment[]): ChatMsg[] {
+  return [
+    { role: 'system', content: ALEX_SYSTEM },
+    {
+      role: 'user',
+      content: `【用户需求（构建模式：没有产品 brief，请直接据此实现）】\n${prompt}${attachmentBlock(attachments)}\n\n需求中未明确的细节，由你按常见最佳实践自行决定，不要反问、不要输出计划，直接按照规则输出完整工程。`,
+    },
+  ];
+}
+
 interface IterateInput {
   prompt: string;
   brief: string | null;

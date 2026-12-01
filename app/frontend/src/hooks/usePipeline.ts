@@ -11,6 +11,7 @@ import {
   streamChat,
 } from '@/lib/etomes/llm';
 import {
+  buildAlexBuildMessages,
   buildAlexIterateMessages,
   buildAlexNewMessages,
   buildMikeMessages,
@@ -364,8 +365,7 @@ export function usePipeline(onCreated?: (appId: number) => void) {
         if (skillNames.length) activity(`已启用技能：${skillNames.join('、')}`);
 
         if (!isIterate && buildMode) {
-          brief = fallbackBrief(prompt);
-          activity('构建模式：跳过需求拆解与确认，Alex 直接实现');
+          activity('构建模式：不经过 Mike 拆解，Alex 直接实现需求');
         } else if (!isIterate) {
           activity('Mike 接手需求，开始拆解产品 brief');
           const mike = startAgent('mike', attachments.length ? `阅读需求与 ${attachments.length} 个附件` : '分析用户需求');
@@ -430,10 +430,15 @@ export function usePipeline(onCreated?: (appId: number) => void) {
         if (signal.aborted) throw new AbortedError();
 
         activity(isIterate ? 'Alex 基于最新完整代码修改工程' : 'Alex 开始编写完整工程');
-        const alex = startAgent('alex', isIterate ? '读取当前完整工程与修改要求' : '阅读 Mike 的产品 brief');
+        const alex = startAgent(
+          'alex',
+          isIterate ? '读取当前完整工程与修改要求' : buildMode ? '直接阅读用户需求' : '阅读 Mike 的产品 brief'
+        );
         const messages = isIterate
           ? buildAlexIterateMessages({ prompt: aiPrompt, brief, attachments, memory, references, files: current.files })
-          : buildAlexNewMessages(aiPrompt, brief ?? fallbackBrief(prompt), attachments, userRevised);
+          : buildMode
+            ? buildAlexBuildMessages(aiPrompt, attachments)
+            : buildAlexNewMessages(aiPrompt, brief ?? fallbackBrief(prompt), attachments, userRevised);
         let raw: string;
         try {
           const res = await streamChat({
