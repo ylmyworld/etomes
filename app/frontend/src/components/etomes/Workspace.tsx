@@ -41,6 +41,8 @@ import { ThemeToggle } from './ThemeToggle';
 
 const MAX_HEAL_CHARS = 3000;
 const MAX_CONTEXTS = 5;
+/** Automatic preview healing is capped so a broken version cannot keep spending tokens. */
+const MAX_HEAL_ATTEMPTS = 3;
 
 const ctxId = () => Math.random().toString(36).slice(2, 10);
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n)}…` : s);
@@ -146,14 +148,17 @@ export function Workspace({ appId, initialPrompt = '' }: Props) {
   const [reloadKey, setReloadKey] = useState(0);
   const [titleOverride, setTitleOverride] = useState<{ id: number; title: string } | null>(null);
   const [previewError, setPreviewError] = useState<{ versionId: number; message: string; healing: boolean } | null>(null);
+  const [healAttempts, setHealAttempts] = useState(0);
   const [contexts, setContexts] = useState<PromptContext[]>([]);
   const [editorMode, setEditorMode] = useState<EditorMode>('off');
   const [viewing, setViewing] = useState<{ meta: VersionMeta; version: AppVersion } | null>(null);
   const [viewLoadingId, setViewLoadingId] = useState<number | null>(null);
   const healedRef = useRef<Set<number>>(new Set());
+  const attemptsRef = useRef(0);
   const pendingHealRef = useRef<{ versionId: number; message: string } | null>(null);
   const runningRef = useRef(running);
   runningRef.current = running;
+  const healExhausted = healAttempts >= MAX_HEAL_ATTEMPTS;
 
   useEffect(() => {
     if (appId) load(appId);
@@ -179,9 +184,22 @@ export function Workspace({ appId, initialPrompt = '' }: Props) {
     tab === 'preview' && !isViewingHistory && !running && !draftActive ? editorMode : 'off';
 
   const triggerHeal = useCallback(
-    (versionId: number, message: string) => {
-      if (healedRef.current.has(versionId)) return;
+    (versionId: number, message: string, manual = false) => {
+      if (!manual) {
+        if (healedRef.current.has(versionId)) return;
+        if (attemptsRef.current >= MAX_HEAL_ATTEMPTS) {
+          setPreviewError({ versionId, message, healing: false });
+          return;
+        }
+      }
       healedRef.current.add(versionId);
+      if (manual) {
+        attemptsRef.current = 0;
+        setHealAttempts(0);
+      } else {
+        attemptsRef.current += 1;
+        setHealAttempts(attemptsRef.current);
+      }
       setPreviewError({ versionId, message, healing: true });
       run({
         prompt: `预览出现以下错误，请定位原因并修复，然后重新输出完整工程：\n${message.slice(0, MAX_HEAL_CHARS)}`,
@@ -202,6 +220,13 @@ export function Workspace({ appId, initialPrompt = '' }: Props) {
     },
     [project.versionId, triggerHeal]
   );
+
+  /** A clean build ends the healing chain, so the budget is restored for the next real problem. */
+  const handlePreviewRendered = useCallback(() => {
+    if (attemptsRef.current === 0) return;
+    attemptsRef.current = 0;
+    setHealAttempts(0);
+  }, []);
 
   useEffect(() => {
     if (running) return;
@@ -562,10 +587,27 @@ export function Workspace({ appId, initialPrompt = '' }: Props) {
                   <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
                   <span className="line-clamp-2 flex-1 whitespace-pre-wrap break-all">{visibleError.message}</span>
                   {!isViewingHistory && (
-                    <span className="shrink-0 text-et-muted">
-                      {visibleError.healing || healedRef.current.has(visibleError.versionId)
-                        ? '已自动请求修复一次'
-                        : '生成结束后将自动修复'}
+                    <span className="flex shrink-0 items-center gap-2 text-et-muted">
+                      {healExhausted ? (
+                        <>
+                          已自动修复 {MAX_HEAL_ATTEMPTS} 次仍失败，已停止自动修复
+                          <button
+                            type="button"
+                            onClick={() => triggerHeal(visibleError.versionId, visibleError.message, true)}
+                            disabled={running}
+                            className="inline-flex items-center gap-1 rounded-md border border-et-line px-2 py-0.5 text-[11.5px] text-et-fg hover:bg-et-elev disabled:opacity-40"
+                          >
+                            <RotateCw className="h-3 w-3" />
+                            再试一次
+                          </button>
+                        </>
+                      ) : visibleError.healing ? (
+                        `正在自动修复（第 ${Math.max(1, healAttempts)}/${MAX_HEAL_ATTEMPTS} 次）`
+                      ) : healedRef.current.has(visibleError.versionId) ? (
+                        `已自动请求修复 ${Math.max(1, healAttempts)}/${MAX_HEAL_ATTEMPTS} 次`
+                      ) : (
+                        `生成结束后将自动修复（最多 ${MAX_HEAL_ATTEMPTS} 次）`
+                      )}
                     </span>
                   )}
                 </div>
@@ -581,6 +623,7 @@ export function Workspace({ appId, initialPrompt = '' }: Props) {
                       reloadKey={reloadKey}
                       editorMode={effectiveMode}
                       onError={handlePreviewError}
+                      onRendered={handlePreviewRendered}
                       onEditorEvent={handleEditorEvent}
                       draftFiles={draftActive ? draftFiles : null}
                     />

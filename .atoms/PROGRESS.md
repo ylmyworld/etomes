@@ -13,6 +13,7 @@ last_updated: 2026-12-01T14:59:25Z
 |----|------|----------|--------|------|
 
 ## Progress Log
+- 预览自动修复加熔断：同一错误链最多自动修复 3 次，用尽后停止并显示“再试一次”手动入口；PreviewFrame 新增 onRendered，构建成功即重置额度；错误条显示当前第 N/3 次；tsc/lint/build + 引擎模拟校验通过
 - 三次修复线上预览引擎（真实根因：部署不提供 public/ 下的静态文件，manifest.json 返回 index.html）：引擎分片移入 src/lib/etomes/engine/，用 import.meta.glob 动态导入，构建产出 28 个 176KB 分块；新增 scripts/verify-preview-engine.mjs（pnpm verify:preview）模拟浏览器加载并校验字节一致、无静态路径依赖；tsc/lint/build + 模拟校验通过
 - 预览引擎分片加载增加内容校验（分片必须是纯 base64，否则提示部署未正确提供静态文件），避免把网页兜底当成数据拼接；tsc/lint/build 通过
 - 二次修复线上预览引擎：单文件 5MB JS 分块也无法下载，改为 public/preview-engine/ 下 26 个 ≤200KB 文本分片（gzip+base64，manifest.json 清单，并发 4 拉取后拼接解压），并删除旧的单块内嵌生成文件；tsc/lint/build 通过，分片解压校验与原始 wasm 字节一致

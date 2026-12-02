@@ -18,6 +18,8 @@ interface Props {
   className?: string;
   editorMode?: EditorMode;
   onError?: (versionId: number, message: string) => void;
+  /** Fired when a saved version builds cleanly, so automatic healing can reset its budget. */
+  onRendered?: (versionId: number) => void;
   onEditorEvent?: (event: EditorEvent) => void;
   /** Unsaved local edits: rebuilt in the browser without caching, and errors never trigger AI auto-fix. */
   draftFiles?: ProjectFile[] | null;
@@ -30,6 +32,7 @@ export function PreviewFrame({
   className,
   editorMode = 'off',
   onError,
+  onRendered,
   onEditorEvent,
   draftFiles = null,
 }: Props) {
@@ -38,10 +41,12 @@ export function PreviewFrame({
   const [html, setHtml] = useState<string | null>(null);
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const onErrorRef = useRef(onError);
+  const onRenderedRef = useRef(onRendered);
   const onEditorRef = useRef(onEditorEvent);
   const filesRef = useRef(files);
   const modeRef = useRef(editorMode);
   onErrorRef.current = onError;
+  onRenderedRef.current = onRendered;
   onEditorRef.current = onEditorEvent;
   filesRef.current = files;
   modeRef.current = editorMode;
@@ -57,8 +62,10 @@ export function PreviewFrame({
     job.then((result) => {
       if (!alive) return;
       setHtml(result.html);
-      if ('diagnostics' in result && !draftFiles) {
-        onErrorRef.current?.(versionId, `预览构建失败：\n${result.diagnostics.join('\n')}`);
+      if ('diagnostics' in result) {
+        if (!draftFiles) onErrorRef.current?.(versionId, `预览构建失败：\n${result.diagnostics.join('\n')}`);
+      } else if (!draftFiles) {
+        onRenderedRef.current?.(versionId);
       }
     });
     return () => {
