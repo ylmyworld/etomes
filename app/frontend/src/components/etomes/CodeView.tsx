@@ -129,6 +129,7 @@ export function CodeView({ title, files, changes, onSubmitEdits, onPreviewDraft,
   const [options, setOptions] = useState<SearchOptions>({ caseSensitive: false, regex: false, wholeWord: false });
   const [hitIndex, setHitIndex] = useState(0);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
   const tree = useMemo(() => buildTree(files), [files]);
   const file = files.find((f) => f.path === selected) ?? files[0];
   const draft = file ? drafts[file.path] : undefined;
@@ -155,13 +156,31 @@ export function CodeView({ title, files, changes, onSubmitEdits, onPreviewDraft,
   }, [current, query, options, scopeAll, file?.path, patternValid]);
   const activeHit: SearchHit | undefined = hits[Math.min(hitIndex, hits.length - 1)];
 
+  /** Lines of the shown file that contain a match, so the read-only view can mark them. */
+  const matchedLines = useMemo(() => {
+    const set = new Set<number>();
+    for (const hit of hits) if (hit.path === file?.path) set.add(hit.line);
+    return set;
+  }, [hits, file?.path]);
+  const activeLine = activeHit && activeHit.path === file?.path ? activeHit.line : -1;
+
   useEffect(() => setHitIndex(0), [query, scopeAll, options, file?.path]);
 
-  /** Reveal the active match: switch file if needed and select it in the editor. */
+  /** Reveal the active match: switch file if needed, then scroll and select it in the view. */
   useEffect(() => {
     if (!searchOpen || !activeHit) return;
     if (activeHit.path !== file?.path) {
       setSelected(activeHit.path);
+      return;
+    }
+    if (!editing) {
+      const container = scrollRef.current;
+      const row = container?.querySelector<HTMLElement>(`[data-line="${activeHit.line}"]`);
+      if (container && row) {
+        const cRect = container.getBoundingClientRect();
+        const rRect = row.getBoundingClientRect();
+        container.scrollTop += rRect.top - cRect.top - container.clientHeight / 2 + rRect.height / 2;
+      }
       return;
     }
     const el = textareaRef.current;
@@ -170,7 +189,7 @@ export function CodeView({ title, files, changes, onSubmitEdits, onPreviewDraft,
     el.setSelectionRange(activeHit.start, activeHit.end);
     const ratio = activeHit.start / Math.max(1, shownContent.length);
     el.scrollTop = Math.max(0, ratio * el.scrollHeight - el.clientHeight / 2);
-  }, [searchOpen, activeHit, file?.path, shownContent.length]);
+  }, [searchOpen, activeHit, file?.path, shownContent.length, editing]);
 
   const moveHit = (delta: number) => {
     if (!hits.length) return;
@@ -577,7 +596,7 @@ export function CodeView({ title, files, changes, onSubmitEdits, onPreviewDraft,
           </div>
         )}
 
-        <div className="min-w-0 flex-1 overflow-auto">
+        <div ref={scrollRef} className="h-full min-w-0 flex-1 overflow-auto">
           {mode === 'files' ? (
             file ? (
               editing ? (
@@ -601,7 +620,14 @@ export function CodeView({ title, files, changes, onSubmitEdits, onPreviewDraft,
               <table className="w-full border-collapse font-mono text-[12.5px] leading-5">
                 <tbody>
                   {lines.map((line, i) => (
-                    <tr key={i}>
+                    <tr
+                      key={i}
+                      data-line={i}
+                      className={cn(
+                        i === activeLine && 'bg-brand/25',
+                        i !== activeLine && matchedLines.has(i) && 'bg-brand/10'
+                      )}
+                    >
                       <td className="w-10 select-none pr-3 text-right align-top text-et-subtle">{i + 1}</td>
                       <td className="whitespace-pre pr-6 text-et-fg">
                         {highlightLine(line).map((t, j) => (
