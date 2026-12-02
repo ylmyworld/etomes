@@ -1,5 +1,7 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowDown,
+  ArrowUp,
   Check,
   ChevronDown,
   ChevronRight,
@@ -13,13 +15,24 @@ import {
   PanelLeft,
   Pencil,
   Play,
+  Replace,
+  ReplaceAll,
   Save,
+  Search,
   X,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { copyText } from '@/lib/etomes/clipboard';
 import { downloadFile, exportZip } from '@/lib/etomes/files';
 import { highlightLine } from '@/lib/etomes/highlight';
+import {
+  buildMatcher,
+  replaceAllInContent,
+  replaceHit,
+  searchFiles,
+  type SearchHit,
+  type SearchOptions,
+} from '@/lib/etomes/search';
 import type { ChangeSummary, FileChange, ProjectFile } from '@/lib/etomes/types';
 import { cn } from '@/lib/utils';
 
@@ -81,6 +94,13 @@ export function CodeView({ title, files, changes, onSubmitEdits, onPreviewDraft,
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [editing, setEditing] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [query, setQuery] = useState('');
+  const [replacement, setReplacement] = useState('');
+  const [scopeAll, setScopeAll] = useState(false);
+  const [options, setOptions] = useState<SearchOptions>({ caseSensitive: false, regex: false, wholeWord: false });
+  const [hitIndex, setHitIndex] = useState(0);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
   const tree = useMemo(() => buildTree(files), [files]);
   const file = files.find((f) => f.path === selected) ?? files[0];
   const draft = file ? drafts[file.path] : undefined;
@@ -96,6 +116,73 @@ export function CodeView({ title, files, changes, onSubmitEdits, onPreviewDraft,
   const setDraft = (path: string, content: string) => setDrafts((prev) => ({ ...prev, [path]: content }));
 
   const mergedFiles = () => files.map((f) => (drafts[f.path] !== undefined ? { ...f, content: drafts[f.path] } : f));
+
+  /** Search always runs against the current content, so drafts are included. */
+  const current = useMemo(mergedFiles, [files, drafts]);
+  const patternValid = query === '' || buildMatcher(query, options) !== null;
+  const hits = useMemo(() => {
+    if (!query || !patternValid) return [];
+    const scope = scopeAll ? current : current.filter((f) => f.path === file?.path);
+    return searchFiles(scope, query, options);
+  }, [current, query, options, scopeAll, file?.path, patternValid]);
+  const activeHit: SearchHit | undefined = hits[Math.min(hitIndex, hits.length - 1)];
+
+  useEffect(() => setHitIndex(0), [query, scopeAll, options, file?.path]);
+
+  /** Reveal the active match: switch file if needed and select it in the editor. */
+  useEffect(() => {
+    if (!searchOpen || !activeHit) return;
+    if (activeHit.path !== file?.path) {
+      setSelected(activeHit.path);
+      return;
+    }
+    const el = textareaRef.current;
+    if (!el) return;
+    el.focus({ preventScroll: true });
+    el.setSelectionRange(activeHit.start, activeHit.end);
+    const ratio = activeHit.start / Math.max(1, shownContent.length);
+    el.scrollTop = Math.max(0, ratio * el.scrollHeight - el.clientHeight / 2);
+  }, [searchOpen, activeHit, file?.path, shownContent.length]);
+
+  const moveHit = (delta: number) => {
+    if (!hits.length) return;
+    setHitIndex((i) => (i + delta + hits.length) % hits.length);
+  };
+
+  const replaceCurrent = () => {
+    if (!activeHit) return;
+    const target = current.find((f) => f.path === activeHit.path);
+    if (!target) return;
+    setDraft(activeHit.path, replaceHit(target.content, activeHit, replacement, options));
+    setEditing(true);
+    setHitIndex((i) => (hits.length > 1 ? i % (hits.length - 1) : 0));
+  };
+
+  const replaceAll = () => {
+    if (!hits.length) return;
+    const paths = scopeAll ? [...new Set(hits.map((h) => h.path))] : [file?.path].filter(Boolean as never as (p: string | undefined) => p is string);
+    let total = 0;
+    const next: Record<string, string> = {};
+    for (const path of paths) {
+      const target = current.find((f) => f.path === path);
+      if (!target) continue;
+      const result = replaceAllInContent(target.content, query, replacement, options);
+      if (result.count > 0) {
+        next[path] = result.content;
+        total += result.count;
+      }
+    }
+    if (!total) return;
+    setDrafts((prev) => ({ ...prev, ...next }));
+    setEditing(true);
+    setHitIndex(0);
+    toast.success(`已替换 ${total} 处`, { description: `涉及 ${Object.keys(next).length} 个文件，提交后才会保存` });
+  };
+
+  const closeSearch = () => {
+    setSearchOpen(false);
+    setQuery('');
+  };
 
   const discardEdits = () => {
     setDrafts({});
@@ -198,6 +285,16 @@ export function CodeView({ title, files, changes, onSubmitEdits, onPreviewDraft,
             </button>
             <button type="button" onClick={() => downloadFile(file)} aria-label="下载当前文件" title="下载当前文件" className="et-icon-btn">
               <Download className="h-4 w-4" />
+            </button>
+            <button
+              type="button"
+              onClick={() => (searchOpen ? closeSearch() : setSearchOpen(true))}
+              aria-label="搜索与替换"
+              aria-pressed={searchOpen}
+              title="搜索与替换"
+              className={cn('et-icon-btn', searchOpen && 'bg-brand/15 text-brand')}
+            >
+              <Search className="h-4 w-4" />
             </button>
           </>
         )}
