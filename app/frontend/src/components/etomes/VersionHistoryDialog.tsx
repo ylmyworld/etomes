@@ -73,10 +73,10 @@ function DiffPanel({ target, ordered }: { target: VersionMeta; ordered: VersionM
   const deletions = diffs.reduce((s, d) => s + d.deletions, 0);
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       <div className="flex flex-wrap items-center gap-2 text-[12px]">
         <span className="text-et-subtle">对比基准</span>
-        <select value={baseId} onChange={(e) => setBaseId(Number(e.target.value))} aria-label="对比基准版本" className={selectCls}>
+        <select value={baseId} onChange={(e) => setBaseId(Number(e.target.value))} aria-label="对比基准版本" className={cn(selectCls, 'max-w-[220px]')}>
           <option value={0}>空项目</option>
           {ordered
             .filter((v) => v.id !== target.id)
@@ -106,8 +106,8 @@ function DiffPanel({ target, ordered }: { target: VersionMeta; ordered: VersionM
       ) : diffs.length === 0 ? (
         <p className="py-8 text-center text-[12.5px] text-et-subtle">两个版本的代码完全相同</p>
       ) : (
-        <div className="mt-2 flex min-h-0 flex-1 overflow-hidden rounded-md border border-et-line">
-          <div className="w-44 shrink-0 overflow-y-auto border-r border-et-line p-1">
+        <div className="mt-2 flex min-h-0 min-w-0 flex-1 overflow-hidden rounded-md border border-et-line">
+          <div className="w-36 shrink-0 overflow-y-auto border-r border-et-line p-1 sm:w-44">
             {diffs.map((d, i) => (
               <button
                 key={d.path}
@@ -133,8 +133,8 @@ function DiffPanel({ target, ordered }: { target: VersionMeta; ordered: VersionM
                 {active.path}
                 {active.approximate && <span className="ml-2 text-et-subtle">（文件过大，按整体替换展示）</span>}
               </div>
-              <div key={`${key}:${active.path}`} ref={rows.ref} onScroll={rows.onScroll} className="min-h-0 flex-1 overflow-auto">
-                <div style={{ height: rows.total }} className="relative min-w-max">
+              <div key={`${key}:${active.path}`} ref={rows.ref} onScroll={rows.onScroll} className="min-h-0 min-w-0 flex-1 overflow-auto">
+                <div style={{ height: rows.total }} className="relative w-max min-w-full">
                   <div style={{ transform: `translateY(${rows.offset}px)` }}>
                     {active.rows.slice(rows.start, rows.end).map((r, i) => (
                       <div
@@ -219,7 +219,7 @@ export function VersionHistoryDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-5xl">
+      <DialogContent className="max-h-[88vh] max-w-5xl min-w-0 overflow-hidden">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <History className="h-4 w-4" />
@@ -232,8 +232,8 @@ export function VersionHistoryDialog({
         {ordered.length === 0 ? (
           <p className="py-8 text-center text-[13px] text-et-subtle">还没有生成任何版本</p>
         ) : (
-          <div className="flex h-[66vh] min-h-0 gap-3">
-            <div className="flex w-[300px] shrink-0 flex-col">
+          <div className="flex h-[66vh] min-h-0 min-w-0 gap-3">
+            <div className="flex w-[240px] shrink-0 flex-col lg:w-[300px]">
               <div className="space-y-1.5">
                 <label className="flex h-8 items-center gap-1.5 rounded-md border border-et-line px-2 focus-within:border-brand">
                   <Search className="h-3.5 w-3.5 shrink-0 text-et-subtle" />
