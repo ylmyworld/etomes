@@ -206,7 +206,7 @@ export default function Projects() {
                           {app.favorite && <Star className="h-3.5 w-3.5 shrink-0 fill-mike text-mike" />}
                         </div>
                         <div className="mt-0.5 flex flex-wrap items-center gap-x-2 font-mono text-[11.5px] text-et-subtle">
-                          <span className="text-brand">v{app.latestIteration}</span>
+                          <span className="text-brand">v{app.latestLabel}</span>
                           <span>{formatDateTime(app.updatedAt)}</span>
                           {folderName(app.folderId) && (
                             <span className="inline-flex items-center gap-1">

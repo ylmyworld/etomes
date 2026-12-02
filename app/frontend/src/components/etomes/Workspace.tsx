@@ -276,9 +276,9 @@ export function Workspace({ appId, initialPrompt = '' }: Props) {
       }
     },
     onRestore: async (meta: VersionMeta) => {
-      if (!window.confirm(`确定回退到版本 ${meta.iteration} 吗？将以该版本内容创建一个新版本，现有版本不会被删除。`)) return;
+      if (!window.confirm(`确定回退到版本 ${meta.label} 吗？将以该版本内容创建一个新版本，现有版本不会被删除。`)) return;
       const ok = await restore(meta);
-      if (ok) toast.success(`已回退到版本 ${meta.iteration}`);
+      if (ok) toast.success(`已回退到版本 ${meta.label}`);
     },
     onRate: async (meta: VersionMeta, rating: VersionRating) => {
       const ok = await rate(meta, rating);
@@ -287,8 +287,8 @@ export function Workspace({ appId, initialPrompt = '' }: Props) {
     onQuote: (meta: VersionMeta) => {
       addContext({
         kind: 'quote',
-        label: `版本 ${meta.iteration}：${clip(meta.prompt.split('\n')[0], 16)}`,
-        content: `版本 ${meta.iteration} 的需求：${meta.prompt}`,
+        label: `版本 ${meta.label}：${clip(meta.prompt.split('\n')[0], 16)}`,
+        content: `版本 ${meta.label} 的需求：${meta.prompt}`,
       });
     },
   };
@@ -319,9 +319,9 @@ export function Workspace({ appId, initialPrompt = '' }: Props) {
           {started && (
             <div className="flex min-w-0 items-center gap-2">
               <h1 className="truncate text-[14px] font-medium">{title || (running ? '新应用生成中…' : '新应用')}</h1>
-              {project.iteration > 0 && (
+              {project.label && (
                 <span className="shrink-0 rounded-full bg-brand/15 px-2 py-0.5 font-mono text-[11px] text-brand">
-                  v{project.iteration}
+                  v{project.label}
                 </span>
               )}
               {project.usage && <TokenBadge usage={project.usage} />}
@@ -515,7 +515,7 @@ export function Workspace({ appId, initialPrompt = '' }: Props) {
               {isViewingHistory && (
                 <div className="flex shrink-0 items-center gap-2 border-b border-brand/30 bg-brand/10 px-3 py-1.5 text-[12px] text-et-fg">
                   <Eye className="h-3.5 w-3.5 text-brand" />
-                  正在查看历史版本 {viewing!.meta.iteration}（只读）
+                  正在查看历史版本 {viewing!.meta.label}（只读）
                   <button
                     type="button"
                     onClick={() => setViewing(null)}

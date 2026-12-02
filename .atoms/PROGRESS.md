@@ -13,6 +13,7 @@ last_updated: 2026-12-01T14:59:25Z
 |----|------|----------|--------|------|
 
 ## Progress Log
+- 用户手动编辑代码生成的版本改为小版本号（AI/回退为主版本 2、3…，编辑后依次 2.1、2.2）：后端按版本来源计算 label 并在 apps/versions 接口返回，前端顶栏、版本卡片、历史弹窗、项目列表、侧边栏、公开预览统一显示 label；tsc/lint/build 通过
 - 修复预览引擎 wasm 被返回 HTML 的问题（public/preview-runtime/esbuild.wasm + 魔数校验）；代码编辑新增“临时预览”（本地打包、不落库、不调 AI）；tsc/lint/build 通过
 - Mike 回答结束后在 brief 下方展示“你可能还想问”追问建议（按 brief 关键词匹配 + 通用问题，最多 4 条），点击即作为引用填入输入框；tsc/lint/build 通过
 - 代码视图新增用户手动编辑：编辑代码/放弃修改/提交修改（仅当前版本可编辑），提交先走后端 validate_project 校验再落为 edit 版本，随后 Alex 以 buildReviewMessages 复核构建风险并在对话中给出结论；tsc/lint/build 通过

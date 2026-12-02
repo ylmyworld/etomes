@@ -181,7 +181,7 @@ function VersionCard({ meta, actions, query }: { meta: VersionMeta; actions: Ver
   const summary = meta.prompt.split('\n')[0];
 
   const copy = async () => {
-    const lines = [`版本 ${meta.iteration}`, `需求：${meta.prompt}`];
+    const lines = [`版本 ${meta.label}`, `需求：${meta.prompt}`];
     if (meta.changeStats) {
       lines.push(`变更：${meta.changeStats.files} 个文件 +${meta.changeStats.additions} −${meta.changeStats.deletions}`);
     }
@@ -264,7 +264,7 @@ function VersionCard({ meta, actions, query }: { meta: VersionMeta; actions: Ver
         )}
       >
         <div className="flex items-center gap-2">
-          <span className="text-[13px] font-semibold text-et-fg">版本 {meta.iteration}</span>
+          <span className="text-[13px] font-semibold text-et-fg">版本 {meta.label}</span>
           {isLatest && <span className="rounded-full bg-alex/15 px-1.5 text-[10px] text-alex">当前</span>}
           {meta.source && SOURCE_LABEL[meta.source] && (
             <span className="rounded-full bg-et-elev px-1.5 text-[10px] text-et-muted">{SOURCE_LABEL[meta.source]}</span>
@@ -409,7 +409,7 @@ function VersionCard({ meta, actions, query }: { meta: VersionMeta; actions: Ver
       <Dialog open={feedbackOpen} onOpenChange={(open) => !sending && setFeedbackOpen(open)}>
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
-            <DialogTitle>反馈版本 {meta.iteration}</DialogTitle>
+            <DialogTitle>反馈版本 {meta.label}</DialogTitle>
             <DialogDescription>告诉我们这个版本哪里不满意，帮助改进生成效果。</DialogDescription>
           </DialogHeader>
           <div className="flex flex-wrap gap-2">
@@ -727,7 +727,7 @@ function searchableText(item: TimelineItem): string {
     case 'confirm':
       return item.revision ?? '';
     case 'version':
-      return `版本 ${item.meta.iteration} ${item.meta.prompt}`;
+      return `版本 ${item.meta.label} ${item.meta.prompt}`;
     default:
       return '';
   }

@@ -42,7 +42,51 @@ def _iso(value: Optional[datetime]) -> str:
     return value.isoformat() if value else ""
 
 
-def _app_dict(app: Apps) -> dict[str, Any]:
+def _version_labels(rows: list[tuple[int, Optional[str]]]) -> dict[int, str]:
+    """Number versions for display: user edits become minor versions (2 -> 2.1 -> 2.2)."""
+    labels: dict[int, str] = {}
+    major = 0
+    minor = 0
+    for version_id, source in rows:
+        if source == "edit" and major > 0:
+            minor += 1
+            labels[version_id] = f"{major}.{minor}"
+        else:
+            major += 1
+            minor = 0
+            labels[version_id] = str(major)
+    return labels
+
+
+async def _label_rows(db: AsyncSession, app_ids: list[int]) -> dict[int, list[tuple[int, Optional[str]]]]:
+    """Ordered (version_id, source) pairs per app, the minimal input for version numbering."""
+    if not app_ids:
+        return {}
+    stmt = (
+        select(AppVersions.app_id, AppVersions.id, VersionStats.source)
+        .outerjoin(VersionStats, VersionStats.version_id == AppVersions.id)
+        .where(AppVersions.app_id.in_(app_ids))
+        .order_by(AppVersions.app_id, AppVersions.iteration, AppVersions.id)
+    )
+    grouped: dict[int, list[tuple[int, Optional[str]]]] = {}
+    for app_id, version_id, source in (await db.execute(stmt)).all():
+        grouped.setdefault(int(app_id), []).append((int(version_id), source))
+    return grouped
+
+
+async def _labels_for_app(db: AsyncSession, app_id: int) -> dict[int, str]:
+    grouped = await _label_rows(db, [app_id])
+    return _version_labels(grouped.get(app_id, []))
+
+
+async def _latest_labels(db: AsyncSession, app_ids: list[int]) -> dict[int, str]:
+    latest: dict[int, str] = {}
+    for app_id, rows in (await _label_rows(db, app_ids)).items():
+        latest[app_id] = _version_labels(rows)[rows[-1][0]]
+    return latest
+
+
+def _app_dict(app: Apps, latest_label: Optional[str] = None) -> dict[str, Any]:
     return {
         "id": app.id,
         "title": app.title,
@@ -50,12 +94,13 @@ def _app_dict(app: Apps) -> dict[str, Any]:
         "favorite": bool(app.favorite),
         "folderId": app.folder_id,
         "latestIteration": app.latest_iteration or 0,
+        "latestLabel": latest_label or str(app.latest_iteration or 0),
         "createdAt": _iso(app.created_at),
         "updatedAt": _iso(app.updated_at),
     }
 
 
-def _version_dict(v: AppVersions) -> dict[str, Any]:
+def _version_dict(v: AppVersions, label: Optional[str] = None) -> dict[str, Any]:
     try:
         files = json.loads(v.files) if v.files else []
     except json.JSONDecodeError:
@@ -73,6 +118,7 @@ def _version_dict(v: AppVersions) -> dict[str, Any]:
         "brief": v.brief,
         "prompt": v.prompt,
         "iteration": v.iteration,
+        "label": label or str(v.iteration),
         "createdAt": _iso(v.created_at),
         "files": files,
         "changes": changes,
@@ -110,15 +156,18 @@ async def _get_app(db: AsyncSession, app_id: int) -> Apps:
 @router.get("/apps")
 async def list_apps(db: AsyncSession = Depends(get_db)):
     apps = (await db.scalars(select(Apps).order_by(Apps.updated_at.desc()).limit(500))).all()
-    return [_app_dict(a) for a in apps]
+    labels = await _latest_labels(db, [a.id for a in apps])
+    return [_app_dict(a, labels.get(a.id)) for a in apps]
 
 
 @router.get("/apps/{app_id}")
 async def get_app(app_id: int, db: AsyncSession = Depends(get_db)):
     app = await _get_app(db, app_id)
     latest = await _latest_version(db, app_id)
-    data = _app_dict(app)
-    data["latestVersion"] = _version_dict(latest) if latest else None
+    labels = await _labels_for_app(db, app_id)
+    latest_label = labels.get(latest.id) if latest else None
+    data = _app_dict(app, latest_label)
+    data["latestVersion"] = _version_dict(latest, latest_label) if latest else None
     return data
 
 
@@ -236,6 +285,7 @@ def _change_stats(changes_json: Optional[str]) -> Optional[dict[str, int]]:
 async def list_versions(app_id: int, db: AsyncSession = Depends(get_db)):
     """Lightweight version history (no file contents) used to rebuild the conversation."""
     await _get_app(db, app_id)
+    labels = await _labels_for_app(db, app_id)
     stmt = (
         select(AppVersions, VersionStats)
         .outerjoin(VersionStats, VersionStats.version_id == AppVersions.id)
@@ -248,6 +298,7 @@ async def list_versions(app_id: int, db: AsyncSession = Depends(get_db)):
             {
                 "id": version.id,
                 "iteration": version.iteration,
+                "label": labels.get(version.id, str(version.iteration)),
                 "prompt": version.prompt,
                 "brief": version.brief,
                 "createdAt": _iso(version.created_at),
@@ -271,7 +322,8 @@ async def get_version(version_id: int, db: AsyncSession = Depends(get_db)):
     version = await db.get(AppVersions, version_id)
     if version is None:
         raise HTTPException(status_code=404, detail="版本不存在")
-    return _version_dict(version)
+    labels = await _labels_for_app(db, version.app_id)
+    return _version_dict(version, labels.get(version.id))
 
 
 class RatingRequest(BaseModel):
@@ -500,11 +552,13 @@ async def save_version(body: SaveVersionRequest, db: AsyncSession = Depends(get_
     app.latest_iteration = iteration
     app.updated_at = datetime.now(timezone.utc)
     await db.commit()
-    data = _version_dict(version)
+    labels = await _labels_for_app(db, app.id)
+    label = labels.get(version.id, str(iteration))
+    data = _version_dict(version, label)
     data.update({"durationMs": duration, "rating": None, "source": body.source})
     if body.source == "ai":
-        await _schedule_webhook_notice(db, f"Etomes：「{app.title}」已生成第 {data.get('iteration', '')} 版")
-    return {"app": _app_dict(app), "version": data}
+        await _schedule_webhook_notice(db, f"Etomes：「{app.title}」已生成 v{label} 版本")
+    return {"app": _app_dict(app, label), "version": data}
 
 
 # ---------- rolling memory ----------

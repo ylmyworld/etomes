@@ -36,6 +36,7 @@ export interface AppVersion {
   brief: string | null;
   prompt: string;
   iteration: number;
+  label: string;
   createdAt: string;
   usage?: TokenUsage;
   changes?: ChangeSummary | null;
@@ -48,6 +49,7 @@ export interface AppRecord {
   favorite: boolean;
   folderId: number | null;
   latestIteration: number;
+  latestLabel: string;
   createdAt: string;
   updatedAt: string;
   latestVersion?: AppVersion | null;
@@ -94,6 +96,7 @@ export type VersionSource = 'ai' | 'restore' | 'edit';
 export interface VersionMeta {
   id: number;
   iteration: number;
+  label: string;
   prompt: string;
   brief?: string | null;
   createdAt: string;
@@ -147,6 +150,7 @@ export interface ProjectState {
   appId: number | null;
   versionId: number | null;
   iteration: number;
+  label: string;
   title: string;
   brief: string | null;
   files: ProjectFile[];
@@ -158,6 +162,7 @@ export const EMPTY_PROJECT: ProjectState = {
   appId: null,
   versionId: null,
   iteration: 0,
+  label: '',
   title: '',
   brief: null,
   files: [],

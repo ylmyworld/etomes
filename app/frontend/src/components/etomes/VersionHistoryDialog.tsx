@@ -45,7 +45,7 @@ const selectCls =
   'h-7 rounded-md border border-et-line bg-et-card px-1.5 text-[12px] text-et-fg outline-none focus:border-brand';
 
 function DiffPanel({ target, ordered }: { target: VersionMeta; ordered: VersionMeta[] }) {
-  const previous = ordered.find((v) => v.iteration < target.iteration);
+  const previous = ordered.find((v) => v.iteration < target.iteration || (v.iteration === target.iteration && v.id < target.id));
   const [baseId, setBaseId] = useState<number>(previous?.id ?? 0);
   const [result, setResult] = useState<{ key: string; diffs?: FileDiff[]; error?: string } | null>(null);
   const [fileIdx, setFileIdx] = useState(0);
@@ -82,11 +82,11 @@ function DiffPanel({ target, ordered }: { target: VersionMeta; ordered: VersionM
             .filter((v) => v.id !== target.id)
             .map((v) => (
               <option key={v.id} value={v.id}>
-                v{v.iteration} · {v.prompt.slice(0, 16)}
+                v{v.label} · {v.prompt.slice(0, 16)}
               </option>
             ))}
         </select>
-        <span className="text-et-subtle">→ v{target.iteration}</span>
+        <span className="text-et-subtle">→ v{target.label}</span>
         {!loading && !result.error && (
           <span className="ml-auto font-mono text-et-subtle">
             {diffs.length} 文件 <span className="text-alex">+{additions}</span> <span className="text-danger">−{deletions}</span>
@@ -189,7 +189,7 @@ export function VersionHistoryDialog({
   onPreview,
   onRestore,
 }: Props) {
-  const ordered = useMemo(() => [...versions].sort((a, b) => b.iteration - a.iteration), [versions]);
+  const ordered = useMemo(() => [...versions].sort((a, b) => b.iteration - a.iteration || b.id - a.id), [versions]);
   const [selected, setSelected] = useState<number | null>(null);
   const [tab, setTab] = useState<'detail' | 'diff'>('detail');
   const [query, setQuery] = useState('');
@@ -207,7 +207,7 @@ export function VersionHistoryDialog({
         (v) =>
           (source === 'all' || (v.source ?? 'ai') === source) &&
           (rating === 'all' || (rating === 'none' ? !v.rating : v.rating === rating)) &&
-          (!deferredQuery || fuzzyMatch(`v${v.iteration} ${v.prompt}`, deferredQuery) !== null)
+          (!deferredQuery || fuzzyMatch(`v${v.label} ${v.prompt}`, deferredQuery) !== null)
       ),
     [ordered, source, rating, deferredQuery]
   );
@@ -298,7 +298,7 @@ export function VersionHistoryDialog({
                               )}
                             >
                               <div className="flex items-center gap-1.5">
-                                <span className="font-mono text-[12px] font-semibold text-et-fg">v{v.iteration}</span>
+                                <span className="font-mono text-[12px] font-semibold text-et-fg">v{v.label}</span>
                                 {isCurrent && <span className="rounded-full bg-alex/15 px-1.5 text-[10px] text-alex">当前</span>}
                                 {v.id === viewingVersionId && !isCurrent && (
                                   <span className="rounded-full bg-brand/15 px-1.5 text-[10px] text-brand">预览中</span>
@@ -321,7 +321,7 @@ export function VersionHistoryDialog({
             {detail && (
               <div className="flex min-w-0 flex-1 flex-col rounded-lg border border-et-line p-3">
                 <div className="flex items-center gap-2">
-                  <span className="text-[13px] font-semibold text-et-fg">版本 {detail.iteration}</span>
+                  <span className="text-[13px] font-semibold text-et-fg">版本 {detail.label}</span>
                   <span className="rounded-full bg-et-elev px-1.5 text-[10px] text-et-muted">
                     {SOURCE_LABEL[detail.source ?? 'ai'] ?? 'AI 生成'}
                   </span>

@@ -45,7 +45,7 @@ export default function PublicPreview() {
         </span>
         <span className="truncate text-[13px] font-medium text-et-fg">{app.title}</span>
         <span className="shrink-0 rounded-full bg-brand/15 px-1.5 font-mono text-[10.5px] text-brand">
-          v{app.latestIteration}
+          v{app.latestLabel}
         </span>
         <a
           href="/"

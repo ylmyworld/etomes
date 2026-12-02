@@ -195,7 +195,7 @@ export function AppSidebar({ activeAppId, className }: Props) {
             {app.title}
           </div>
           <div className="truncate font-mono text-[11px] text-et-subtle">
-            <span className={active ? 'text-brand' : undefined}>v{app.latestIteration}</span> · {formatDateTime(app.updatedAt)}
+            <span className={active ? 'text-brand' : undefined}>v{app.latestLabel}</span> · {formatDateTime(app.updatedAt)}
           </div>
         </Link>
         <DropdownMenu>

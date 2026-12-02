@@ -68,6 +68,7 @@ function projectFromVersion(app: AppRecord, version: AppVersion): ProjectState {
     appId: app.id,
     versionId: version.id,
     iteration: version.iteration,
+    label: version.label || String(version.iteration),
     title: app.title,
     brief: version.brief,
     files: version.files,
@@ -81,6 +82,7 @@ function metaFromSaved(version: SavedVersion, usage: TokenUsage): VersionMeta {
   return {
     id: version.id,
     iteration: version.iteration,
+    label: version.label || String(version.iteration),
     prompt: version.prompt,
     brief: version.brief,
     createdAt: version.createdAt,
@@ -287,7 +289,7 @@ export function usePipeline(onCreated?: (appId: number) => void) {
         const startedAt = Date.now();
         try {
           const version = await studioApi<AppVersion>(`/versions/${meta.id}`);
-          return await commitFiles(version.files, `回退到版本 ${meta.iteration}`, 'restore', startedAt);
+          return await commitFiles(version.files, `回退到版本 ${meta.label}`, 'restore', startedAt);
         } catch (error) {
           push({ kind: 'error', id: uid(), content: `回退失败：${errorMessage(error)}` });
           return false;
@@ -543,8 +545,8 @@ export function usePipeline(onCreated?: (appId: number) => void) {
         }
 
         const { app, version } = saved;
-        addStep(alex.id, { type: 'tool', text: 'write_file', detail: `${version.files.length} 个文件已写入 v${version.iteration}` });
-        addStep(alex.id, { type: 'tool', text: 'render_preview', detail: `构建预览 v${version.iteration}` });
+        addStep(alex.id, { type: 'tool', text: 'write_file', detail: `${version.files.length} 个文件已写入 v${version.label}` });
+        addStep(alex.id, { type: 'tool', text: 'render_preview', detail: `构建预览 v${version.label}` });
         applySaved(saved, usage);
         if (!isIterate) onCreatedRef.current?.(app.id);
       } catch (error) {
