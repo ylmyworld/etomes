@@ -51,13 +51,20 @@ let initPromise: Promise<void> | null = null;
 let runtimePromise: Promise<Record<string, string>> | null = null;
 const cache = new Map<number, Promise<BuildResult>>();
 
-interface EngineManifest {
-  parts: string[];
-  gzipBytes?: number;
-  wasmBytes?: number;
-}
+/**
+ * The engine payload lives in src/lib/etomes/engine/ as small text chunks. Vite emits one tiny
+ * chunk per file and loads them on demand, because deployments served dist/assets reliably while
+ * dropping a 13.9MB .wasm, a 5MB JS chunk, and even public/ files (they returned index.html).
+ */
+const ENGINE_PARTS = import.meta.glob('./engine/part-*.txt', {
+  query: '?raw',
+  import: 'default',
+}) as Record<string, () => Promise<string>>;
 
-const ENGINE_BASE = `${import.meta.env.BASE_URL || '/'}preview-engine/`;
+const ENGINE_KEYS = Object.keys(ENGINE_PARTS).sort();
+
+/** Base64 payloads only contain these characters; anything else means the host returned a page. */
+const BASE64_ONLY = /^[A-Za-z0-9+/=\s]*$/;
 
 /** Decode gzip + base64 into bytes; avoids a per-byte string loop over a multi-megabyte string. */
 async function inflateBase64Wasm(base64: string): Promise<ArrayBuffer> {
@@ -74,47 +81,30 @@ function isWasm(buffer: ArrayBuffer): boolean {
   return head[0] === 0x00 && head[1] === 0x61 && head[2] === 0x73 && head[3] === 0x6d;
 }
 
-async function fetchText(url: string): Promise<string> {
-  const res = await fetch(url, { cache: 'force-cache' });
-  if (!res.ok) throw new Error(`预览引擎加载失败（HTTP ${res.status}）：${url}`);
-  return await res.text();
-}
-
-/** Base64 payloads only contain these characters; anything else means the host returned a page. */
-const BASE64_ONLY = /^[A-Za-z0-9+/=\s]*$/;
-
-/** Fetch with bounded concurrency so dozens of part requests stay gentle on the origin. */
-async function fetchParts(names: string[], limit = 4): Promise<string[]> {
-  const out = new Array<string>(names.length);
+/** Load the engine chunks with bounded concurrency so the origin is not hit all at once. */
+async function fetchParts(keys: string[], limit = 4): Promise<string[]> {
+  const out = new Array<string>(keys.length);
   let next = 0;
   const worker = async () => {
-    while (next < names.length) {
+    while (next < keys.length) {
       const index = next;
       next += 1;
-      const text = (await fetchText(ENGINE_BASE + names[index])).trim();
+      const key = keys[index];
+      const text = (await ENGINE_PARTS[key]()).trim();
       if (!text || !BASE64_ONLY.test(text)) {
-        throw new Error(`预览引擎分片无效：${names[index]}（部署可能未正确提供静态文件）`);
+        throw new Error(`预览引擎分片无效：${key.split('/').pop()}`);
       }
       out[index] = text;
     }
   };
-  await Promise.all(Array.from({ length: Math.min(limit, names.length) }, worker));
+  await Promise.all(Array.from({ length: Math.min(limit, keys.length) }, worker));
   return out;
 }
 
-/**
- * Load the engine bytes from public/preview-engine/ parts.
- *
- * The engine is gzip+base64 split into small text files because deployments silently failed to
- * serve a single large asset (a 13.9MB .wasm, then a 5MB JS chunk), while small files load fine.
- */
+/** Rebuild the engine bytes from its chunks. */
 async function loadWasmBuffer(): Promise<ArrayBuffer> {
-  const manifest = JSON.parse(await fetchText(`${ENGINE_BASE}manifest.json`)) as EngineManifest;
-  if (!Array.isArray(manifest.parts) || manifest.parts.length === 0) {
-    throw new Error('预览引擎清单无效');
-  }
-  const pieces = await fetchParts(manifest.parts);
-  const buffer = await inflateBase64Wasm(pieces.join(''));
+  if (ENGINE_KEYS.length === 0) throw new Error('预览引擎分片缺失，请重新构建项目');
+  const buffer = await inflateBase64Wasm((await fetchParts(ENGINE_KEYS)).join(''));
   if (!isWasm(buffer)) throw new Error('预览引擎文件无效：解压后不是 wasm');
   return buffer;
 }
