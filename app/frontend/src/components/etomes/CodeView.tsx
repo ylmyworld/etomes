@@ -65,6 +65,9 @@ function buildTree(files: ProjectFile[]): TreeNode[] {
   return sort(root.children!);
 }
 
+/** Matches the textarea line box (`text-[12.5px] leading-5`), used to scroll a match into view. */
+const LINE_HEIGHT = 20;
+
 const STATUS: Record<FileChange['status'], { label: string; cls: string }> = {
   added: { label: '新增', cls: 'text-alex' },
   modified: { label: '修改', cls: 'text-mike' },
@@ -166,7 +169,7 @@ export function CodeView({ title, files, changes, onSubmitEdits, onPreviewDraft,
 
   useEffect(() => setHitIndex(0), [query, scopeAll, options, file?.path]);
 
-  /** Reveal the active match: switch file if needed, then scroll and select it in the view. */
+  /** Reveal the active match: switch file if needed, then scroll and select it in the current view. */
   useEffect(() => {
     if (!searchOpen || !activeHit) return;
     if (activeHit.path !== file?.path) {
@@ -187,9 +190,10 @@ export function CodeView({ title, files, changes, onSubmitEdits, onPreviewDraft,
     if (!el) return;
     el.focus({ preventScroll: true });
     el.setSelectionRange(activeHit.start, activeHit.end);
-    const ratio = activeHit.start / Math.max(1, shownContent.length);
-    el.scrollTop = Math.max(0, ratio * el.scrollHeight - el.clientHeight / 2);
-  }, [searchOpen, activeHit, file?.path, shownContent.length, editing]);
+    // The textarea uses a fixed 20px line box, so scrolling by line keeps the match centred.
+    const targetTop = activeHit.line * LINE_HEIGHT;
+    el.scrollTop = Math.max(0, targetTop - el.clientHeight / 2 + LINE_HEIGHT / 2);
+  }, [searchOpen, activeHit, file?.path, editing]);
 
   const moveHit = (delta: number) => {
     if (!hits.length) return;
@@ -609,6 +613,7 @@ export function CodeView({ title, files, changes, onSubmitEdits, onPreviewDraft,
                     <span className="ml-auto shrink-0 text-et-subtle">保存后由 Alex 校验构建</span>
                   </div>
                   <textarea
+                    ref={textareaRef}
                     value={shownContent}
                     onChange={(e) => setDraft(file.path, e.target.value)}
                     spellCheck={false}

@@ -13,6 +13,7 @@ last_updated: 2026-12-01T14:59:25Z
 |----|------|----------|--------|------|
 
 ## Progress Log
+- 修复「点编辑代码后搜索定位失效 / 定位丢失」：textarea 补上 ref 使其能被定位；编辑态改按行号精确滚动（LINE_HEIGHT=20）并选中匹配文本；定位 effect 依赖加入 editing，只读定位后切到编辑仍停在原位置；tsc/lint/build 通过
 - 修复代码搜索定位不到具体位置：只读视图补上命中行高亮（当前命中行加粗底色、其余命中行浅底色）与滚动定位（data-line + 居中滚动），编辑态继续用 textarea 选区定位，并补 min-w-0 避免溢出；tsc/lint/build 通过
 - 修复历史版本「差异」面板溢出弹框：弹框加 max-h-[88vh]/overflow-hidden/min-w-0，差异区与虚拟滚动容器补 min-w-0，滚动内层改为 w-max min-w-full，左列收窄为 240px（lg 300px），基准版本下拉限宽；tsc/lint/build 通过
 - 预览自动修复加熔断：同一错误链最多自动修复 3 次，用尽后停止并显示“再试一次”手动入口；PreviewFrame 新增 onRendered，构建成功即重置额度；错误条显示当前第 N/3 次；tsc/lint/build + 引擎模拟校验通过
