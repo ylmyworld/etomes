@@ -13,6 +13,7 @@ last_updated: 2026-12-01T14:59:25Z
 |----|------|----------|--------|------|
 
 ## Progress Log
+- 修复线上预览引擎加载失败（找不到 /assets/*.wasm）：引擎改为 gzip+base64 内嵌到按需 JS 分块（scripts/embed-esbuild-wasm.mjs + embed:wasm 构建前置），React 运行时脚本改为随包 ?raw 导入，移除对 public/preview-runtime 静态资源的依赖；代码视图新增搜索与替换（当前文件/全部文件、大小写/全词/正则、逐个与全部替换仅改本地草稿）
 - 用户手动编辑代码生成的版本改为小版本号（AI/回退为主版本 2、3…，编辑后依次 2.1、2.2）：后端按版本来源计算 label 并在 apps/versions 接口返回，前端顶栏、版本卡片、历史弹窗、项目列表、侧边栏、公开预览统一显示 label；tsc/lint/build 通过
 - 修复预览引擎 wasm 被返回 HTML 的问题（public/preview-runtime/esbuild.wasm + 魔数校验）；代码编辑新增“临时预览”（本地打包、不落库、不调 AI）；tsc/lint/build 通过
 - Mike 回答结束后在 brief 下方展示“你可能还想问”追问建议（按 brief 关键词匹配 + 通用问题，最多 4 条），点击即作为引用填入输入框；tsc/lint/build 通过

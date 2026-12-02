@@ -71,6 +71,34 @@ const STATUS: Record<FileChange['status'], { label: string; cls: string }> = {
   removed: { label: '删除', cls: 'text-danger' },
 };
 
+function SearchOption({
+  label,
+  active,
+  onClick,
+  children,
+}: {
+  label: string;
+  active: boolean;
+  onClick: () => void;
+  children: React.ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-pressed={active}
+      title={label}
+      aria-label={label}
+      className={cn(
+        'inline-flex h-7 items-center rounded-md px-1.5 font-mono text-[11px] transition-colors',
+        active ? 'bg-brand/15 text-brand' : 'text-et-subtle hover:bg-et-elev hover:text-et-fg'
+      )}
+    >
+      {children}
+    </button>
+  );
+}
+
 interface Props {
   title: string;
   files: ProjectFile[];
@@ -160,7 +188,7 @@ export function CodeView({ title, files, changes, onSubmitEdits, onPreviewDraft,
 
   const replaceAll = () => {
     if (!hits.length) return;
-    const paths = scopeAll ? [...new Set(hits.map((h) => h.path))] : [file?.path].filter(Boolean as never as (p: string | undefined) => p is string);
+    const paths = scopeAll ? Array.from(new Set(hits.map((h) => h.path))) : file ? [file.path] : [];
     let total = 0;
     const next: Record<string, string> = {};
     for (const path of paths) {
@@ -360,6 +388,169 @@ export function CodeView({ title, files, changes, onSubmitEdits, onPreviewDraft,
           导出 ZIP
         </button>
       </div>
+
+      {searchOpen && mode === 'files' && (
+        <div className="shrink-0 border-b border-et-line-soft bg-et-soft px-2 py-1.5">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <label className="flex h-7 min-w-[180px] flex-1 items-center gap-1.5 rounded-md border border-et-line bg-et-card px-2 focus-within:border-brand">
+              <Search className="h-3.5 w-3.5 shrink-0 text-et-subtle" />
+              <input
+                autoFocus
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    moveHit(e.shiftKey ? -1 : 1);
+                  } else if (e.key === 'Escape') {
+                    closeSearch();
+                  }
+                }}
+                placeholder="搜索当前文件…"
+                aria-label="搜索内容"
+                className="min-w-0 flex-1 bg-transparent font-mono text-[12px] text-et-fg outline-none placeholder:text-et-subtle"
+              />
+              {query && (
+                <span
+                  className={cn(
+                    'shrink-0 font-mono text-[11px]',
+                    !patternValid ? 'text-danger' : hits.length ? 'text-et-subtle' : 'text-mike'
+                  )}
+                >
+                  {!patternValid ? '表达式无效' : hits.length ? `${Math.min(hitIndex + 1, hits.length)}/${hits.length}` : '无匹配'}
+                </span>
+              )}
+            </label>
+            <div className="flex items-center gap-0.5">
+              <SearchOption
+                label="区分大小写"
+                active={!!options.caseSensitive}
+                onClick={() => setOptions((o) => ({ ...o, caseSensitive: !o.caseSensitive }))}
+              >
+                Aa
+              </SearchOption>
+              <SearchOption
+                label="全词匹配"
+                active={!!options.wholeWord}
+                onClick={() => setOptions((o) => ({ ...o, wholeWord: !o.wholeWord }))}
+              >
+                ab
+              </SearchOption>
+              <SearchOption
+                label="正则表达式"
+                active={!!options.regex}
+                onClick={() => setOptions((o) => ({ ...o, regex: !o.regex }))}
+              >
+                .*
+              </SearchOption>
+              <SearchOption label="搜索全部文件" active={scopeAll} onClick={() => setScopeAll((v) => !v)}>
+                全部文件
+              </SearchOption>
+            </div>
+            <button type="button" onClick={() => moveHit(-1)} disabled={!hits.length} aria-label="上一个匹配" title="上一个匹配" className="et-icon-btn h-7 w-7">
+              <ArrowUp className="h-3.5 w-3.5" />
+            </button>
+            <button type="button" onClick={() => moveHit(1)} disabled={!hits.length} aria-label="下一个匹配" title="下一个匹配" className="et-icon-btn h-7 w-7">
+              <ArrowDown className="h-3.5 w-3.5" />
+            </button>
+            <button type="button" onClick={closeSearch} aria-label="关闭搜索" title="关闭搜索" className="et-icon-btn h-7 w-7">
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+
+          {editable && (
+            <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+              <label className="flex h-7 min-w-[180px] flex-1 items-center gap-1.5 rounded-md border border-et-line bg-et-card px-2 focus-within:border-brand">
+                <Replace className="h-3.5 w-3.5 shrink-0 text-et-subtle" />
+                <input
+                  value={replacement}
+                  onChange={(e) => setReplacement(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      replaceCurrent();
+                    } else if (e.key === 'Escape') {
+                      closeSearch();
+                    }
+                  }}
+                  placeholder={options.regex ? '替换为（支持 $1 分组）' : '替换为…'}
+                  aria-label="替换内容"
+                  className="min-w-0 flex-1 bg-transparent font-mono text-[12px] text-et-fg outline-none placeholder:text-et-subtle"
+                />
+              </label>
+              <button
+                type="button"
+                onClick={replaceCurrent}
+                disabled={!activeHit}
+                title="替换当前匹配"
+                className="inline-flex h-7 items-center gap-1 rounded-md border border-et-line bg-et-card px-2 text-[12px] text-et-fg hover:bg-et-elev disabled:opacity-40"
+              >
+                <Replace className="h-3.5 w-3.5" />
+                替换
+              </button>
+              <button
+                type="button"
+                onClick={replaceAll}
+                disabled={!hits.length}
+                title={scopeAll ? '替换全部文件中的匹配' : '替换当前文件中的匹配'}
+                className="inline-flex h-7 items-center gap-1 rounded-md border border-brand/50 bg-et-card px-2 text-[12px] text-brand hover:bg-brand/10 disabled:opacity-40"
+              >
+                <ReplaceAll className="h-3.5 w-3.5" />
+                全部替换{hits.length ? `（${hits.length}）` : ''}
+              </button>
+              <span className="text-[11px] text-et-subtle">替换只改本地草稿，提交修改后才会保存</span>
+            </div>
+          )}
+
+          {scopeAll && query && patternValid && (
+            <div className="mt-1.5 max-h-32 overflow-y-auto rounded-md border border-et-line bg-et-card">
+              {hits.length === 0 ? (
+                <p className="px-2 py-1.5 text-[11.5px] text-et-subtle">没有匹配结果</p>
+              ) : (
+                Array.from(new Set(hits.map((h) => h.path))).map((path) => {
+                  const fileHits = hits.filter((h) => h.path === path);
+                  return (
+                    <div key={path} className="border-b border-et-line-soft px-2 py-1 last:border-b-0">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelected(path);
+                          setHitIndex(hits.findIndex((h) => h.path === path));
+                        }}
+                        className="flex w-full items-center gap-1.5 font-mono text-[11.5px] text-et-muted hover:text-et-fg"
+                      >
+                        <FileCode2 className="h-3 w-3 shrink-0" />
+                        <span className="min-w-0 flex-1 truncate text-left">{path}</span>
+                        <span className="shrink-0 text-et-subtle">{fileHits.length}</span>
+                      </button>
+                      <ul className="mt-0.5 space-y-0.5">
+                        {fileHits.slice(0, 3).map((h) => (
+                          <li key={`${h.path}:${h.start}`}>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setSelected(path);
+                                setHitIndex(hits.indexOf(h));
+                              }}
+                              className="flex w-full gap-2 rounded px-1 text-left font-mono text-[11px] text-et-subtle hover:bg-et-elev hover:text-et-fg"
+                            >
+                              <span className="w-8 shrink-0 text-right">{h.line + 1}</span>
+                              <span className="min-w-0 flex-1 truncate">{h.lineText.trim()}</span>
+                            </button>
+                          </li>
+                        ))}
+                        {fileHits.length > 3 && (
+                          <li className="px-1 text-[11px] text-et-subtle">还有 {fileHits.length - 3} 处…</li>
+                        )}
+                      </ul>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          )}
+        </div>
+      )}
 
       <div className="flex min-h-0 flex-1">
         {showTree && (

@@ -3,7 +3,8 @@
   "type": "module",
   "scripts": {
     "dev": "node scripts/dev.mjs",
-    "build": "vite build",
+    "build": "npm run embed:wasm && vite build",
+    "embed:wasm": "node scripts/embed-esbuild-wasm.mjs",
     "lint": "eslint --quiet ./src",
     "preview": "vite preview",
     "postinstall": "echo 'Dependencies installed successfully'"

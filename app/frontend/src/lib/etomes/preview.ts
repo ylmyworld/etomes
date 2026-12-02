@@ -1,5 +1,8 @@
 import * as esbuild from 'esbuild-wasm';
-import wasmURL from 'esbuild-wasm/esbuild.wasm?url';
+import reactSource from './runtime/react.production.min.js?raw';
+import reactJsxSource from './runtime/react-jsx-runtime.production.min.js?raw';
+import reactDomSource from './runtime/react-dom.production.min.js?raw';
+import schedulerSource from './runtime/scheduler.production.min.js?raw';
 import type { ProjectFile } from './types';
 
 export type BuildResult = { ok: true; html: string } | { ok: false; html: string; diagnostics: string[] };
@@ -8,12 +11,6 @@ const MAX_CACHE = 4;
 const MAX_OUTPUT_BYTES = 2 * 1024 * 1024;
 const MAX_DIAGNOSTICS = 6;
 const USER_BARE_IMPORTS = new Set(['react', 'react-dom', 'react-dom/client', 'react/jsx-runtime']);
-const RUNTIME_FILES: Record<string, string> = {
-  react: 'react.production.min.js',
-  'react/jsx-runtime': 'react-jsx-runtime.production.min.js',
-  'react-dom': 'react-dom.production.min.js',
-  scheduler: 'scheduler.production.min.js',
-};
 const REACT_DOM_CLIENT_SHIM =
   "var m=require('react-dom');exports.createRoot=m.createRoot;exports.hydrateRoot=m.hydrateRoot;";
 const RESOLVE_SUFFIXES = ['', '.tsx', '.ts', '.css', '.json', '/index.tsx', '/index.ts'];
@@ -54,28 +51,36 @@ let initPromise: Promise<void> | null = null;
 let runtimePromise: Promise<Record<string, string>> | null = null;
 const cache = new Map<number, Promise<BuildResult>>();
 
-/** Public copy is served verbatim; the bundled asset URL is only a fallback (some proxies rewrite it to index.html). */
-const WASM_CANDIDATES = [`${import.meta.env.BASE_URL || '/'}preview-runtime/esbuild.wasm`, wasmURL];
+/** Decode gzip + base64 into bytes; avoids a per-byte string loop over a multi-megabyte string. */
+async function inflateBase64Wasm(base64: string): Promise<ArrayBuffer> {
+  const binary = atob(base64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+  if (typeof DecompressionStream === 'undefined') throw new Error('当前浏览器不支持解压预览引擎');
+  const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
+  return await new Response(stream).arrayBuffer();
+}
+
+function isWasm(buffer: ArrayBuffer): boolean {
+  const head = new Uint8Array(buffer, 0, Math.min(4, buffer.byteLength));
+  return head[0] === 0x00 && head[1] === 0x61 && head[2] === 0x73 && head[3] === 0x6d;
+}
+
+/**
+ * Load the engine bytes. The engine ships gzip-compressed inside a lazily imported JS chunk, so
+ * preview works even when the deployment does not serve .wasm files from the static directory.
+ */
+async function loadWasmBuffer(): Promise<ArrayBuffer> {
+  const { ESBUILD_WASM_GZIP_BASE64 } = await import('./esbuild-wasm.generated');
+  const buffer = await inflateBase64Wasm(ESBUILD_WASM_GZIP_BASE64);
+  if (!isWasm(buffer)) throw new Error('内嵌预览引擎文件无效');
+  return buffer;
+}
 
 async function initEsbuild(): Promise<void> {
-  let lastError: unknown = null;
-  for (const url of WASM_CANDIDATES) {
-    try {
-      const res = await fetch(url);
-      const head = new Uint8Array(await res.clone().arrayBuffer(), 0, 4);
-      // A valid wasm file starts with "\0asm"; anything else (e.g. an HTML fallback page) is skipped.
-      if (!res.ok || head[0] !== 0x00 || head[1] !== 0x61 || head[2] !== 0x73 || head[3] !== 0x6d) {
-        lastError = new Error(`预览引擎文件无效：${url}`);
-        continue;
-      }
-      const wasmModule = await WebAssembly.compile(await res.arrayBuffer());
-      await esbuild.initialize({ wasmModule, worker: true });
-      return;
-    } catch (error) {
-      lastError = error;
-    }
-  }
-  throw lastError instanceof Error ? lastError : new Error(String(lastError));
+  const buffer = await loadWasmBuffer();
+  const wasmModule = await WebAssembly.compile(buffer);
+  await esbuild.initialize({ wasmModule, worker: true });
 }
 
 function ensureEsbuild(): Promise<void> {
@@ -98,19 +103,15 @@ export function buildDraftPreview(files: ProjectFile[]): Promise<BuildResult> {
 
 function loadRuntime(): Promise<Record<string, string>> {
   if (!runtimePromise) {
-    const base = import.meta.env.BASE_URL || '/';
-    runtimePromise = Promise.all(
-      Object.entries(RUNTIME_FILES).map(async ([name, file]) => {
-        const res = await fetch(`${base}preview-runtime/${file}`);
-        if (!res.ok) throw new Error(`无法加载预览运行时 ${name}`);
-        return [name, await res.text()] as const;
-      })
-    )
-      .then((entries) => ({ ...Object.fromEntries(entries), 'react-dom/client': REACT_DOM_CLIENT_SHIM }))
-      .catch((error) => {
-        runtimePromise = null;
-        throw error;
-      });
+    // Runtime scripts ship inside the JS bundle: production deployments may not serve
+    // files from public/ at all, which broke the preview before.
+    runtimePromise = Promise.resolve({
+      react: reactSource,
+      'react/jsx-runtime': reactJsxSource,
+      'react-dom': reactDomSource,
+      scheduler: schedulerSource,
+      'react-dom/client': REACT_DOM_CLIENT_SHIM,
+    });
   }
   return runtimePromise;
 }
