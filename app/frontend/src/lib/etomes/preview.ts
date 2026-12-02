@@ -54,14 +54,46 @@ let initPromise: Promise<void> | null = null;
 let runtimePromise: Promise<Record<string, string>> | null = null;
 const cache = new Map<number, Promise<BuildResult>>();
 
+/** Public copy is served verbatim; the bundled asset URL is only a fallback (some proxies rewrite it to index.html). */
+const WASM_CANDIDATES = [`${import.meta.env.BASE_URL || '/'}preview-runtime/esbuild.wasm`, wasmURL];
+
+async function initEsbuild(): Promise<void> {
+  let lastError: unknown = null;
+  for (const url of WASM_CANDIDATES) {
+    try {
+      const res = await fetch(url);
+      const head = new Uint8Array(await res.clone().arrayBuffer(), 0, 4);
+      // A valid wasm file starts with "\0asm"; anything else (e.g. an HTML fallback page) is skipped.
+      if (!res.ok || head[0] !== 0x00 || head[1] !== 0x61 || head[2] !== 0x73 || head[3] !== 0x6d) {
+        lastError = new Error(`预览引擎文件无效：${url}`);
+        continue;
+      }
+      const wasmModule = await WebAssembly.compile(await res.arrayBuffer());
+      await esbuild.initialize({ wasmModule, worker: true });
+      return;
+    } catch (error) {
+      lastError = error;
+    }
+  }
+  throw lastError instanceof Error ? lastError : new Error(String(lastError));
+}
+
 function ensureEsbuild(): Promise<void> {
   if (!initPromise) {
-    initPromise = esbuild.initialize({ wasmURL, worker: true }).catch((error) => {
+    initPromise = initEsbuild().catch((error) => {
       initPromise = null;
       throw error;
     });
   }
   return initPromise;
+}
+
+/** Build an unsaved draft without caching, so edits can be previewed locally with no AI calls. */
+export function buildDraftPreview(files: ProjectFile[]): Promise<BuildResult> {
+  return buildVersion(files).catch((error: unknown): BuildResult => {
+    const diagnostics = [`预览引擎初始化失败：${error instanceof Error ? error.message : String(error)}`];
+    return { ok: false, diagnostics, html: errorPage(diagnostics) };
+  });
 }
 
 function loadRuntime(): Promise<Record<string, string>> {

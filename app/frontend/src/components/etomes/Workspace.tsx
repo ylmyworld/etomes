@@ -8,6 +8,7 @@ import {
   Eye,
   History,
   Loader2,
+  Play,
   RotateCw,
   Share2,
   Sparkles,
@@ -21,7 +22,14 @@ import { usePipeline } from '@/hooks/usePipeline';
 import { copyText } from '@/lib/etomes/clipboard';
 import { errorMessage, studioApi } from '@/lib/etomes/api';
 import { HERO_EXAMPLES } from '@/lib/etomes/templates';
-import type { AppVersion, PromptContext, TokenUsage, VersionMeta, VersionRating } from '@/lib/etomes/types';
+import type {
+  AppVersion,
+  ProjectFile,
+  PromptContext,
+  TokenUsage,
+  VersionMeta,
+  VersionRating,
+} from '@/lib/etomes/types';
 import { cn } from '@/lib/utils';
 import { AgentTheater, type VersionActions } from './AgentTheater';
 import { AppSidebar, Logo } from './AppSidebar';
@@ -157,13 +165,18 @@ export function Workspace({ appId, initialPrompt = '' }: Props) {
     return () => window.removeEventListener('etomes:app-renamed', onRename);
   }, []);
 
-  // A new latest version always returns the preview to the current version.
+  const [draftFiles, setDraftFiles] = useState<ProjectFile[] | null>(null);
+
+  // A new latest version always returns the preview to the current version and drops local drafts.
   useEffect(() => {
     setViewing(null);
+    setDraftFiles(null);
   }, [project.versionId]);
 
   const isViewingHistory = viewing !== null && viewing.meta.id !== project.versionId;
-  const effectiveMode: EditorMode = tab === 'preview' && !isViewingHistory && !running ? editorMode : 'off';
+  const draftActive = draftFiles !== null && !isViewingHistory;
+  const effectiveMode: EditorMode =
+    tab === 'preview' && !isViewingHistory && !running && !draftActive ? editorMode : 'off';
 
   const triggerHeal = useCallback(
     (versionId: number, message: string) => {
@@ -514,6 +527,21 @@ export function Workspace({ appId, initialPrompt = '' }: Props) {
                 </div>
               )}
 
+              {draftActive && (
+                <div className="flex shrink-0 items-center gap-2 border-b border-mike/30 bg-mike/10 px-3 py-1.5 text-[12px] text-et-fg">
+                  <Play className="h-3.5 w-3.5 text-mike" />
+                  正在临时预览未提交的修改（仅本地打包，不保存、不消耗 token）
+                  <button
+                    type="button"
+                    onClick={() => setDraftFiles(null)}
+                    className="ml-auto inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-mike hover:bg-mike/15"
+                  >
+                    <X className="h-3 w-3" />
+                    退出临时预览
+                  </button>
+                </div>
+              )}
+
               {effectiveMode !== 'off' && (
                 <div className="shrink-0 border-b border-et-line-soft bg-et-soft px-3 py-1.5 text-[12px] text-et-muted">
                   {effectiveMode === 'select'
@@ -545,7 +573,8 @@ export function Workspace({ appId, initialPrompt = '' }: Props) {
 
               <div className="min-h-0 flex-1">
                 {shownVersionId ? (
-                  tab === 'preview' ? (
+                  <>
+                  <div className={cn('h-full', tab !== 'preview' && 'hidden')}>
                     <PreviewFrame
                       versionId={shownVersionId}
                       files={shownFiles}
@@ -553,14 +582,27 @@ export function Workspace({ appId, initialPrompt = '' }: Props) {
                       editorMode={effectiveMode}
                       onError={handlePreviewError}
                       onEditorEvent={handleEditorEvent}
+                      draftFiles={draftActive ? draftFiles : null}
                     />
-                  ) : (
+                  </div>
+                  <div className={cn('h-full', tab !== 'code' && 'hidden')}>
                     <CodeView
                       key={shownVersionId}
                       title={title}
                       files={shownFiles}
                       changes={changes}
                       busy={running}
+                      onPreviewDraft={
+                        isViewingHistory
+                          ? undefined
+                          : (next) => {
+                              setDraftFiles(next);
+                              if (next) {
+                                setTab('preview');
+                                toast.success('已在本地临时预览你的修改');
+                              }
+                            }
+                      }
                       onSubmitEdits={
                         isViewingHistory
                           ? undefined
@@ -576,7 +618,8 @@ export function Workspace({ appId, initialPrompt = '' }: Props) {
                             }
                       }
                     />
-                  )
+                  </div>
+                  </>
                 ) : (
                   <div className="grid h-full place-items-center px-6 text-center text-[13px] text-et-subtle">
                     {awaitingConfirm

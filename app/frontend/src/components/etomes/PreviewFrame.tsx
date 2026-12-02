@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Loader2 } from 'lucide-react';
-import { PREVIEW_SANDBOX, getPreview } from '@/lib/etomes/preview';
+import { PREVIEW_SANDBOX, buildDraftPreview, getPreview } from '@/lib/etomes/preview';
 import type { ProjectFile } from '@/lib/etomes/types';
 import { cn } from '@/lib/utils';
 
@@ -19,6 +19,8 @@ interface Props {
   editorMode?: EditorMode;
   onError?: (versionId: number, message: string) => void;
   onEditorEvent?: (event: EditorEvent) => void;
+  /** Unsaved local edits: rebuilt in the browser without caching, and errors never trigger AI auto-fix. */
+  draftFiles?: ProjectFile[] | null;
 }
 
 export function PreviewFrame({
@@ -29,7 +31,10 @@ export function PreviewFrame({
   editorMode = 'off',
   onError,
   onEditorEvent,
+  draftFiles = null,
 }: Props) {
+  const draftRef = useRef(draftFiles);
+  draftRef.current = draftFiles;
   const [html, setHtml] = useState<string | null>(null);
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const onErrorRef = useRef(onError);
@@ -48,17 +53,18 @@ export function PreviewFrame({
   useEffect(() => {
     let alive = true;
     setHtml(null);
-    getPreview(versionId, filesRef.current).then((result) => {
+    const job = draftFiles ? buildDraftPreview(draftFiles) : getPreview(versionId, filesRef.current);
+    job.then((result) => {
       if (!alive) return;
       setHtml(result.html);
-      if ('diagnostics' in result) {
+      if ('diagnostics' in result && !draftFiles) {
         onErrorRef.current?.(versionId, `预览构建失败：\n${result.diagnostics.join('\n')}`);
       }
     });
     return () => {
       alive = false;
     };
-  }, [versionId]);
+  }, [versionId, draftFiles]);
 
   useEffect(() => {
     postMode();
@@ -72,7 +78,7 @@ export function PreviewFrame({
       const str = (key: string) => (typeof data[key] === 'string' ? (data[key] as string) : '');
       switch (data.type) {
         case 'runtime-error':
-          if (str('message')) onErrorRef.current?.(versionId, `运行时错误：\n${str('message')}`);
+          if (str('message') && !draftRef.current) onErrorRef.current?.(versionId, `运行时错误：\n${str('message')}`);
           break;
         case 'element-selected':
           onEditorRef.current?.({
@@ -108,7 +114,7 @@ export function PreviewFrame({
         </div>
       ) : (
         <iframe
-          key={`${versionId}-${reloadKey}`}
+          key={`${versionId}-${reloadKey}-${draftFiles ? 'draft' : 'saved'}`}
           ref={iframeRef}
           title="应用预览"
           sandbox={PREVIEW_SANDBOX}

@@ -12,6 +12,7 @@ import {
   PackageOpen,
   PanelLeft,
   Pencil,
+  Play,
   Save,
   X,
 } from 'lucide-react';
@@ -63,10 +64,12 @@ interface Props {
   changes: ChangeSummary | null;
   /** Absent when the shown version is a read-only historical snapshot. */
   onSubmitEdits?: (files: ProjectFile[]) => Promise<boolean>;
+  /** Preview unsaved edits locally (no version, no AI); null clears the draft preview. */
+  onPreviewDraft?: (files: ProjectFile[] | null) => void;
   busy?: boolean;
 }
 
-export function CodeView({ title, files, changes, onSubmitEdits, busy = false }: Props) {
+export function CodeView({ title, files, changes, onSubmitEdits, onPreviewDraft, busy = false }: Props) {
   const [mode, setMode] = useState<'files' | 'changes'>('files');
   const [selected, setSelected] = useState<string>(() =>
     files.some((f) => f.path === 'src/App.tsx') ? 'src/App.tsx' : files[0]?.path ?? ''
@@ -92,17 +95,19 @@ export function CodeView({ title, files, changes, onSubmitEdits, busy = false }:
 
   const setDraft = (path: string, content: string) => setDrafts((prev) => ({ ...prev, [path]: content }));
 
+  const mergedFiles = () => files.map((f) => (drafts[f.path] !== undefined ? { ...f, content: drafts[f.path] } : f));
+
   const discardEdits = () => {
     setDrafts({});
     setEditing(false);
+    onPreviewDraft?.(null);
   };
 
   const submitEdits = async () => {
     if (!onSubmitEdits || !dirtyPaths.length) return;
     setSubmitting(true);
     try {
-      const next = files.map((f) => (drafts[f.path] !== undefined ? { ...f, content: drafts[f.path] } : f));
-      if (await onSubmitEdits(next)) discardEdits();
+      if (await onSubmitEdits(mergedFiles())) discardEdits();
     } finally {
       setSubmitting(false);
     }
@@ -214,6 +219,18 @@ export function CodeView({ title, files, changes, onSubmitEdits, busy = false }:
                   <X className="h-3.5 w-3.5" />
                   放弃修改
                 </button>
+                {onPreviewDraft && (
+                  <button
+                    type="button"
+                    onClick={() => onPreviewDraft(mergedFiles())}
+                    disabled={submitting || dirtyPaths.length === 0}
+                    title="仅在本地临时打包预览，不保存版本、不调用 AI、不消耗 token"
+                    className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-brand/50 px-2.5 text-[12px] text-brand hover:bg-brand/10 disabled:opacity-40"
+                  >
+                    <Play className="h-3.5 w-3.5" />
+                    临时预览
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={submitEdits}
