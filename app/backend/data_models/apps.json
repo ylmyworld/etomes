@@ -1,9 +1,16 @@
 {
   "title": "apps",
   "type": "object",
+  "create_only": false,
+  "required": [
+    "id",
+    "title",
+    "prompt"
+  ],
   "properties": {
     "id": {
-      "type": "integer"
+      "type": "integer",
+      "primary_key": true
     },
     "title": {
       "type": "string"
@@ -30,12 +37,17 @@
       "type": "string",
       "format": "date-time",
       "read_only": true
+    },
+    "mode": {
+      "type": "string"
+    },
+    "workdir": {
+      "type": "string",
+      "format": "text"
+    },
+    "remote_host": {
+      "type": "string",
+      "format": "text"
     }
-  },
-  "required": [
-    "id",
-    "title",
-    "prompt"
-  ],
-  "create_only": false
+  }
 }

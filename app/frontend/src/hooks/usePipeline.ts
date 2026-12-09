@@ -40,6 +40,7 @@ import {
   type RunRequest,
   type TestResult,
   type TimelineItem,
+  type ModeConfig,
   type TokenUsage,
   type VersionMeta,
   type VersionRating,
@@ -75,6 +76,7 @@ interface AlexJob {
   startedAt: number;
   promptChars: number;
   completionChars: number;
+  projectMode?: ModeConfig;
 }
 
 const MAX_TEST_FIXES = 3;
@@ -529,6 +531,9 @@ export function usePipeline(onCreated?: (appId: number) => void) {
           durationMs: Date.now() - job.startedAt,
           source: 'ai',
           report,
+          mode: job.projectMode?.mode,
+          workdir: job.projectMode?.workdir,
+          remoteHost: job.projectMode?.remoteHost,
         });
       } catch (error) {
         patchAgent(alexId, (a) => ({ ...a, failed: true }));
@@ -715,6 +720,7 @@ export function usePipeline(onCreated?: (appId: number) => void) {
           startedAt,
           promptChars,
           completionChars,
+          projectMode: isIterate ? undefined : req.projectMode,
         };
         await executeAlex(job, alex.id, '', messages, signal);
       } catch (error) {

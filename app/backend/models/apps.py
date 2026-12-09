@@ -18,3 +18,6 @@ class Apps(Base):
     latest_iteration: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     created_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True, default=lambda: datetime.now(timezone.utc))
     updated_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True, default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc))
+    mode: Mapped[Optional[str]] = mapped_column(String, nullable=True)
+    workdir: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    remote_host: Mapped[Optional[str]] = mapped_column(Text, nullable=True)

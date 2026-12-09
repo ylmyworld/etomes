@@ -32,6 +32,19 @@ import type {
 } from '@/lib/etomes/types';
 import { cn } from '@/lib/utils';
 import { AgentTheater, type VersionActions } from './AgentTheater';
+import { ModePicker, ModeSection, modeError } from './ModePicker';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
+import { Button } from '@/components/ui/button';
+import { FolderCog } from 'lucide-react';
+import { exportZip } from '@/lib/etomes/files';
+import { DEFAULT_MODE, MODE_LABELS, type ModeConfig } from '@/lib/etomes/types';
 import { AppSidebar, Logo } from './AppSidebar';
 import { ChatInput } from './ChatInput';
 import { CodeView } from './CodeView';
@@ -151,6 +164,11 @@ export function Workspace({ appId, initialPrompt = '' }: Props) {
   const [previewError, setPreviewError] = useState<{ versionId: number; message: string; healing: boolean } | null>(null);
   const [healAttempts, setHealAttempts] = useState(0);
   const [contexts, setContexts] = useState<PromptContext[]>([]);
+  const [projectMode, setProjectMode] = useState<ModeConfig>(DEFAULT_MODE);
+  const [appMode, setAppMode] = useState<ModeConfig>(DEFAULT_MODE);
+  const [modeDialogOpen, setModeDialogOpen] = useState(false);
+  const [modeDraft, setModeDraft] = useState<ModeConfig>(DEFAULT_MODE);
+  const [switching, setSwitching] = useState(false);
   const [editorMode, setEditorMode] = useState<EditorMode>('off');
   const [viewing, setViewing] = useState<{ meta: VersionMeta; version: AppVersion } | null>(null);
   const [viewLoadingId, setViewLoadingId] = useState<number | null>(null);
@@ -164,6 +182,59 @@ export function Workspace({ appId, initialPrompt = '' }: Props) {
   useEffect(() => {
     if (appId) load(appId);
   }, [appId, load]);
+
+  /** Keep the top-bar mode badge in sync with the loaded / newly created app. */
+  useEffect(() => {
+    if (!project.appId) return;
+    let cancelled = false;
+    studioApi<{ mode?: ModeConfig['mode']; workdir?: string; remoteHost?: string }>(`/apps/${project.appId}`)
+      .then((app) => {
+        if (cancelled) return;
+        setAppMode({
+          mode: app.mode ?? 'online',
+          workdir: app.workdir ?? '',
+          remoteHost: app.remoteHost ?? '',
+        });
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [project.appId, project.versionId]);
+
+  const openModeDialog = () => {
+    setModeDraft(appMode.mode === 'online' ? { ...appMode, mode: 'local' } : appMode);
+    setModeDialogOpen(true);
+  };
+
+  /** Switch the project mode; leaving online mode also exports the code for the target directory. */
+  const switchMode = async () => {
+    const invalid = modeError(modeDraft);
+    if (invalid) {
+      toast.error(invalid);
+      return;
+    }
+    setSwitching(true);
+    try {
+      const res = await studioApi<{ files: ProjectFile[] }>(`/apps/${project.appId}/mode`, 'POST', {
+        mode: modeDraft.mode,
+        workdir: modeDraft.workdir,
+        remoteHost: modeDraft.remoteHost,
+      });
+      setAppMode(modeDraft);
+      setModeDialogOpen(false);
+      if (modeDraft.mode !== 'online' && res.files.length) {
+        await exportZip(title || '项目代码', res.files);
+        toast.success(`已切换为${MODE_LABELS[modeDraft.mode]}，代码包已导出，请解压到 ${modeDraft.workdir}`);
+      } else {
+        toast.success(`已切换为${MODE_LABELS[modeDraft.mode]}`);
+      }
+    } catch (error) {
+      toast.error(errorMessage(error));
+    } finally {
+      setSwitching(false);
+    }
+  };
 
   useEffect(() => {
     const onRename = (e: Event) => setTitleOverride((e as CustomEvent<{ id: number; title: string }>).detail);
@@ -357,6 +428,14 @@ export function Workspace({ appId, initialPrompt = '' }: Props) {
             <div className="ml-auto flex items-center gap-1 pr-1">
               <button
                 type="button"
+                onClick={openModeDialog}
+                className="inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-[12px] text-et-muted hover:bg-et-elev hover:text-et-fg"
+              >
+                <FolderCog className="h-3.5 w-3.5" />
+                {MODE_LABELS[appMode.mode]}
+              </button>
+              <button
+                type="button"
                 onClick={() => setHistoryOpen(true)}
                 className="inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-[12px] text-et-muted hover:bg-et-elev hover:text-et-fg"
               >
@@ -384,6 +463,29 @@ export function Workspace({ appId, initialPrompt = '' }: Props) {
           )}
         </TopBarShell>
 
+        <Dialog open={modeDialogOpen} onOpenChange={setModeDialogOpen}>
+          <DialogContent className="max-w-lg">
+            <DialogHeader>
+              <DialogTitle>切换项目模式</DialogTitle>
+              <DialogDescription>
+                当前为{MODE_LABELS[appMode.mode]}
+                {appMode.mode !== 'online' && appMode.workdir ? `（${appMode.workdir}）` : ''}
+                。切换到本地或远程模式后，会导出当前版本的完整代码包，解压到目标目录即可继续开发。
+              </DialogDescription>
+            </DialogHeader>
+            <ModePicker value={modeDraft} onChange={setModeDraft} compact />
+            <DialogFooter>
+              <Button variant="outline" onClick={() => setModeDialogOpen(false)} disabled={switching}>
+                取消
+              </Button>
+              <Button onClick={switchMode} disabled={switching}>
+                {switching && <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />}
+                确认切换
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+
         <VersionHistoryDialog
           open={historyOpen}
           onOpenChange={setHistoryOpen}
@@ -408,7 +510,14 @@ export function Workspace({ appId, initialPrompt = '' }: Props) {
               用一句话描述你的想法。产品经理 Mike 拆解需求，工程师 Alex 编写完整的工程，右侧实时预览，并可以继续迭代。
             </p>
             <div className="mt-8 w-full max-w-[720px]">
-              <ChatInput variant="hero" running={running} initialValue={initialPrompt} onSubmit={run} onStop={stop} />
+              <ModeSection value={projectMode} onChange={setProjectMode} />
+              <ChatInput
+                variant="hero"
+                running={running}
+                initialValue={initialPrompt}
+                onSubmit={(req) => run({ ...req, projectMode })}
+                onStop={stop}
+              />
             </div>
             <div className="mt-5 flex max-w-[720px] flex-wrap justify-center gap-2">
               {HERO_EXAMPLES.map((t) => (
@@ -416,7 +525,7 @@ export function Workspace({ appId, initialPrompt = '' }: Props) {
                   key={t.id}
                   type="button"
                   disabled={running}
-                  onClick={() => run({ prompt: t.prompt })}
+                  onClick={() => run({ prompt: t.prompt, projectMode })}
                   className="inline-flex items-center gap-1.5 rounded-full border border-et-line bg-et-card px-3 py-1.5 text-[12.5px] text-et-muted transition-colors hover:border-et-line-strong hover:text-et-fg disabled:opacity-40"
                 >
                   <span>{t.emoji}</span>

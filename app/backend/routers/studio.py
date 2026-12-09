@@ -94,6 +94,9 @@ def _app_dict(app: Apps, latest_label: Optional[str] = None) -> dict[str, Any]:
         "prompt": app.prompt,
         "favorite": bool(app.favorite),
         "folderId": app.folder_id,
+        "mode": app.mode or "online",
+        "workdir": app.workdir or "",
+        "remoteHost": app.remote_host or "",
         "latestIteration": app.latest_iteration or 0,
         "latestLabel": latest_label or str(app.latest_iteration or 0),
         "createdAt": _iso(app.created_at),
@@ -172,10 +175,34 @@ async def get_app(app_id: int, db: AsyncSession = Depends(get_db)):
     return data
 
 
+VALID_MODES = {"online", "local", "remote"}
+
+
+def _normalize_mode(
+    mode: Optional[str], workdir: Optional[str], remote_host: Optional[str]
+) -> tuple[str, str, str]:
+    """Validate a project mode together with the directory it needs."""
+    value = (mode or "online").strip().lower()
+    if value not in VALID_MODES:
+        raise HTTPException(status_code=400, detail="无效的项目模式")
+    directory = (workdir or "").strip()[:500]
+    host = (remote_host or "").strip()[:200]
+    if value == "online":
+        return value, "", ""
+    if not directory:
+        raise HTTPException(status_code=400, detail="本地/远程模式需要填写代码目录")
+    if value == "remote" and not host:
+        raise HTTPException(status_code=400, detail="远程模式需要填写服务器地址（或 WSL 主机名）")
+    return value, directory, host if value == "remote" else ""
+
+
 class AppPatch(BaseModel):
     title: Optional[str] = None
     favorite: Optional[bool] = None
     folderId: Optional[int] = None
+    mode: Optional[str] = None
+    workdir: Optional[str] = None
+    remoteHost: Optional[str] = None
 
 
 @router.patch("/apps/{app_id}")
@@ -198,8 +225,41 @@ async def patch_app(app_id: int, body: AppPatch, db: AsyncSession = Depends(get_
             if body.folderId <= 0 or await db.get(Folders, body.folderId) is None:
                 raise HTTPException(status_code=400, detail="文件夹不存在")
         app.folder_id = body.folderId
+    if "mode" in fields:
+        mode, workdir, host = _normalize_mode(body.mode, body.workdir, body.remoteHost)
+        app.mode = mode
+        app.workdir = workdir
+        app.remote_host = host
     await db.commit()
     return {"ok": True}
+
+
+class SwitchModeRequest(BaseModel):
+    mode: str
+    workdir: Optional[str] = None
+    remoteHost: Optional[str] = None
+
+
+@router.post("/apps/{app_id}/mode")
+async def switch_mode(app_id: int, body: SwitchModeRequest, db: AsyncSession = Depends(get_db)):
+    """Switch a project's mode; moving off online mode returns the files to write locally."""
+    app = await _get_app(db, app_id)
+    mode, workdir, host = _normalize_mode(body.mode, body.workdir, body.remoteHost)
+    previous = app.mode or "online"
+    app.mode = mode
+    app.workdir = workdir
+    app.remote_host = host
+    app.updated_at = datetime.now(timezone.utc)
+    await db.commit()
+    latest = await _latest_version(db, app_id)
+    files = _version_dict(latest)["files"] if latest else []
+    labels = await _labels_for_app(db, app_id)
+    label = labels.get(latest.id) if latest else None
+    return {
+        "app": _app_dict(app, label),
+        "previousMode": previous,
+        "files": files if mode != "online" else [],
+    }
 
 
 @router.delete("/apps/{app_id}")
@@ -282,6 +342,9 @@ class SaveVersionRequest(BaseModel):
     durationMs: Optional[int] = None
     source: str = "ai"
     report: Optional[ReportIn] = None
+    mode: Optional[str] = None
+    workdir: Optional[str] = None
+    remoteHost: Optional[str] = None
 
 
 def _report_dict(r: Optional[VersionReports]) -> Optional[dict[str, Any]]:
@@ -569,7 +632,16 @@ async def save_version(body: SaveVersionRequest, db: AsyncSession = Depends(get_
         iteration = latest.iteration + 1
         brief = brief or latest.brief
     else:
-        app = Apps(title=title, prompt=prompt, favorite=False, latest_iteration=0)
+        mode, workdir, remote_host = _normalize_mode(body.mode, body.workdir, body.remoteHost)
+        app = Apps(
+            title=title,
+            prompt=prompt,
+            favorite=False,
+            latest_iteration=0,
+            mode=mode,
+            workdir=workdir,
+            remote_host=remote_host,
+        )
         db.add(app)
         await db.flush()
         iteration = 1

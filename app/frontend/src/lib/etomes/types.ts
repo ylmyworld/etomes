@@ -42,12 +42,32 @@ export interface AppVersion {
   changes?: ChangeSummary | null;
 }
 
+/** Where a project's code lives: Etomes cloud, a local directory, or a remote server / WSL path. */
+export type ProjectMode = 'online' | 'local' | 'remote';
+
+export interface ModeConfig {
+  mode: ProjectMode;
+  workdir: string;
+  remoteHost: string;
+}
+
+export const DEFAULT_MODE: ModeConfig = { mode: 'online', workdir: '', remoteHost: '' };
+
+export const MODE_LABELS: Record<ProjectMode, string> = {
+  online: '线上模式',
+  local: '本地模式',
+  remote: '远程模式',
+};
+
 export interface AppRecord {
   id: number;
   title: string;
   prompt: string;
   favorite: boolean;
   folderId: number | null;
+  mode?: ProjectMode;
+  workdir?: string;
+  remoteHost?: string;
   latestIteration: number;
   latestLabel: string;
   createdAt: string;
@@ -81,6 +101,8 @@ export interface RunRequest {
   mode?: 'plan' | 'build';
   expert?: string | null;
   skills?: string[];
+  /** Chosen once when the project is created; ignored on later iterations. */
+  projectMode?: ModeConfig;
 }
 
 export interface ConnectorRecord {
