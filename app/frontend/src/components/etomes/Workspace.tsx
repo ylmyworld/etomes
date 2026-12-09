@@ -56,6 +56,9 @@ const MAX_HEAL_CHARS = 3000;
 const MAX_CONTEXTS = 5;
 /** Automatic preview healing is capped so a broken version cannot keep spending tokens. */
 const MAX_HEAL_ATTEMPTS = 3;
+const CHAT_WIDTH_KEY = 'etomes:chat-width';
+const MIN_CHAT_WIDTH = 260;
+const MIN_PREVIEW_WIDTH = 420;
 
 const ctxId = () => Math.random().toString(36).slice(2, 10);
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n)}…` : s);
@@ -169,6 +172,11 @@ export function Workspace({ appId, initialPrompt = '' }: Props) {
   const [modeDialogOpen, setModeDialogOpen] = useState(false);
   const [modeDraft, setModeDraft] = useState<ModeConfig>(DEFAULT_MODE);
   const [switching, setSwitching] = useState(false);
+  const [chatWidth, setChatWidth] = useState<number | null>(() => {
+    const saved = Number(localStorage.getItem(CHAT_WIDTH_KEY));
+    return Number.isFinite(saved) && saved >= MIN_CHAT_WIDTH ? saved : null;
+  });
+  const splitRef = useRef<HTMLDivElement>(null);
   const [editorMode, setEditorMode] = useState<EditorMode>('off');
   const [viewing, setViewing] = useState<{ meta: VersionMeta; version: AppVersion } | null>(null);
   const [viewLoadingId, setViewLoadingId] = useState<number | null>(null);
@@ -204,6 +212,33 @@ export function Workspace({ appId, initialPrompt = '' }: Props) {
       cancelled = true;
     };
   }, [project.appId, project.versionId]);
+
+  /** Drag the divider to resize the chat column; the width is remembered across sessions. */
+  const startResize = (e: React.PointerEvent<HTMLDivElement>) => {
+    const container = splitRef.current;
+    if (!container) return;
+    e.preventDefault();
+    const left = container.getBoundingClientRect().left;
+    const max = container.clientWidth - MIN_PREVIEW_WIDTH;
+    const onMove = (ev: PointerEvent) => {
+      const next = Math.round(Math.min(Math.max(ev.clientX - left, MIN_CHAT_WIDTH), Math.max(max, MIN_CHAT_WIDTH)));
+      setChatWidth(next);
+    };
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      document.body.style.userSelect = '';
+      document.body.style.cursor = '';
+    };
+    document.body.style.userSelect = 'none';
+    document.body.style.cursor = 'col-resize';
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+  };
+
+  useEffect(() => {
+    if (chatWidth) localStorage.setItem(CHAT_WIDTH_KEY, String(chatWidth));
+  }, [chatWidth]);
 
   const openModeDialog = () => {
     setModeDraft(appMode.mode === 'online' ? { ...appMode, mode: 'local' } : appMode);
@@ -567,8 +602,11 @@ export function Workspace({ appId, initialPrompt = '' }: Props) {
             </div>
           </div>
         ) : (
-          <div className="flex min-h-0 flex-1 flex-col md:flex-row">
-            <section className="flex h-[55%] min-h-0 flex-col border-b border-et-line-soft md:h-auto md:w-[320px] md:border-b-0 md:border-r lg:w-[340px] xl:w-[380px]">
+          <div ref={splitRef} className="flex min-h-0 flex-1 flex-col md:flex-row">
+            <section
+              style={{ width: chatWidth ? `${chatWidth}px` : undefined }}
+              className="flex h-[55%] min-h-0 flex-col border-b border-et-line-soft md:h-auto md:w-[320px] md:shrink-0 md:border-b-0 md:border-r lg:w-[340px] xl:w-[380px]"
+            >
               <AgentTheater
                 items={items}
                 onRespond={respond}
@@ -591,6 +629,17 @@ export function Workspace({ appId, initialPrompt = '' }: Props) {
                 />
               </div>
             </section>
+
+            <div
+              role="separator"
+              aria-orientation="vertical"
+              onPointerDown={startResize}
+              onDoubleClick={() => setChatWidth(null)}
+              title="拖拽调整宽度，双击恢复默认"
+              className="group hidden w-1.5 shrink-0 cursor-col-resize items-center justify-center transition-colors hover:bg-brand/30 md:flex"
+            >
+              <span className="h-10 w-[3px] rounded-full bg-et-line-strong opacity-0 transition-opacity group-hover:opacity-100" />
+            </div>
 
             <section className="flex min-h-0 min-w-0 flex-1 flex-col">
               <div className="flex h-10 shrink-0 items-center gap-2 border-b border-et-line-soft px-3">
