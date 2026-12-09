@@ -3,7 +3,7 @@ import { client } from '@/lib/api';
 export const MIKE_MODEL = 'deepseek-v4-flash';
 export const ALEX_MODEL = 'claude-opus-4.6';
 export const MIKE_MAX_TOKENS = 8192;
-export const ALEX_MAX_TOKENS = 20000;
+export const ALEX_MAX_TOKENS = 24000;
 /** Idle timeout: abort when the stream produces nothing for this long. */
 export const STREAM_IDLE_MS = 150_000;
 

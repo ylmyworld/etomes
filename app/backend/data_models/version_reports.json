@@ -1,0 +1,51 @@
+{
+  "title": "version_reports",
+  "type": "object",
+  "properties": {
+    "id": {
+      "type": "integer",
+      "primary_key": true
+    },
+    "app_id": {
+      "type": "integer"
+    },
+    "version_id": {
+      "type": "integer"
+    },
+    "thinking": {
+      "type": "string",
+      "format": "text"
+    },
+    "plan": {
+      "type": "string",
+      "format": "text"
+    },
+    "summary": {
+      "type": "string",
+      "format": "text"
+    },
+    "tests": {
+      "type": "string",
+      "format": "text"
+    },
+    "tests_passed": {
+      "type": "boolean"
+    },
+    "created_at": {
+      "type": "string",
+      "format": "date-time",
+      "read_only": true
+    },
+    "updated_at": {
+      "type": "string",
+      "format": "date-time",
+      "read_only": true
+    }
+  },
+  "required": [
+    "id",
+    "app_id",
+    "version_id"
+  ],
+  "create_only": false
+}

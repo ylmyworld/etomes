@@ -93,6 +93,27 @@ export interface ConnectorRecord {
 export type VersionRating = 'up' | 'down' | null;
 export type VersionSource = 'ai' | 'restore' | 'edit';
 
+export interface PlanStep {
+  index: number;
+  title: string;
+  done: boolean;
+}
+
+export interface TestResult {
+  name: string;
+  passed: boolean;
+  message: string;
+}
+
+/** Persisted explanation of one AI build: thinking, step plan, implementation notes and test results. */
+export interface VersionReport {
+  thinking: string;
+  plan: { title: string; done: boolean }[];
+  summary: string;
+  tests: TestResult[];
+  testsPassed: boolean | null;
+}
+
 export interface VersionMeta {
   id: number;
   iteration: number;
@@ -105,6 +126,7 @@ export interface VersionMeta {
   durationMs: number | null;
   rating: VersionRating;
   source: VersionSource | null;
+  report?: VersionReport | null;
 }
 
 export type AgentRole = 'mike' | 'alex';
@@ -134,6 +156,15 @@ export type TimelineItem =
       streaming: boolean;
       failed?: boolean;
       steps: AgentStep[];
+      /** Stored report fields; when absent they are parsed live from `content`. */
+      thinking?: string;
+      plan?: PlanStep[];
+      summary?: string;
+      tests?: TestResult[];
+      testing?: boolean;
+      /** Set when the user paused generation; the run can continue from `step`. */
+      paused?: { resumeId: string; step: number };
+      resumed?: boolean;
     }
   | {
       kind: 'confirm';

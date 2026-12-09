@@ -1,4 +1,4 @@
-import type { Attachment, ProjectFile, PromptContext } from './types';
+import type { Attachment, ProjectFile, PromptContext, TestResult } from './types';
 import type { ChatMsg } from './llm';
 
 export const MIKE_SYSTEM = `你是 Mike，Etomes 团队的产品经理。请把用户的需求拆解成一份结构清晰、内容具体的产品 brief，交给工程师 Alex 直接实现。
@@ -16,7 +16,21 @@ export const MIKE_SYSTEM = `你是 Mike，Etomes 团队的产品经理。请把�
 - 总长度不超过 700 字，不写代码。`;
 
 const ALEX_RULES = `【输出格式 — 必须严格遵守】
-只输出文件块，代码块之外不允许出现任何解释文字。每个文件写成：
+按以下顺序输出，除这些标记外不要输出其他解释文字：
+THINKING: 用 2–5 句话简述你的主要思考（不超过 200 字）
+PLAN:
+1. 步骤标题
+2. 步骤标题（共 2–6 步）
+STEP 1
+（该步骤的 FILE 块）
+STEP 2
+（该步骤的 FILE 块）……
+SUMMARY:
+## 实现思路
+- 2–4 条要点
+## 验证方式
+- 说明测试用例覆盖了什么、用户如何在预览中验证
+每个文件写成：
 FILE: 相对路径
 \`\`\`语言
 完整文件内容
@@ -33,7 +47,10 @@ FILE: 相对路径
 7. 源码只允许导入 react、react-dom/client、react/jsx-runtime 以及项目内相对路径（含 .css）。禁止 @/ 别名、其他 npm 包、Node 内置模块、外部 JS/CSS CDN、生命周期脚本。
 8. 使用真实的 React 状态和交互；移动优先、响应式；不使用外部图片；文案内容具体；样式写在 CSS 文件中（可用 CSS 变量），不依赖 Tailwind。
 9. 代码必须能通过 TypeScript strict 检查，导出后执行 npm install && npm run build 可以成功。
-10. 控制总体篇幅：单个文件不超过 300 行，优先保证工程完整、可运行。`;
+10. 控制总体篇幅：单个文件不超过 300 行，优先保证工程完整、可运行。
+11. 代码文件 10–16 个之外，还必须额外输出：docs/README.md（功能说明、文件结构、运行方式）和 1–3 个 tests/*.test.ts 测试文件。
+12. 测试只针对 src/lib 下的纯函数（不渲染组件、不访问 DOM），用相对路径导入（如 '../src/lib/xxx'）；直接使用全局 describe/it/expect，不要 import 任何测试库；文件开头写 declare const describe: any; declare const it: any; declare const expect: any;。可用断言：toBe、toEqual、toBeTruthy、toBeFalsy、toContain、toHaveLength、toBeGreaterThan、toBeLessThan、toThrow 及 not.*。
+13. 测试会被自动运行，全部通过才算完成，请确保断言与实现一致。`;
 
 export const ALEX_SYSTEM = `你是 Alex，Etomes 团队的资深前端工程师，负责把产品 brief 实现为完整、可维护、可独立运行的 React 18 + TypeScript + Vite 工程。\n\n${ALEX_RULES}`;
 
@@ -143,6 +160,30 @@ export function buildReviewMessages(changed: ProjectFile[], allFiles: ProjectFil
     {
       role: 'user',
       content: `【工程文件清单】\n${allFiles.map((f) => f.path).join('\n')}\n\n【用户本次修改的文件】\n${changedBlock}\n\n请按要求复核这次修改。`,
+    },
+  ];
+}
+
+/** Continue an interrupted generation from the given step without repeating finished files. */
+export function buildAlexResumeMessages(base: ChatMsg[], completePrefix: string, step: number): ChatMsg[] {
+  return [
+    ...base,
+    { role: 'assistant', content: completePrefix },
+    {
+      role: 'user',
+      content: `生成在第 ${step} 步中断了。请从 STEP ${step} 继续输出：不要重复 THINKING、PLAN 和已经完整输出的 FILE 块；可以重新输出第 ${step} 步中未完成的文件；最后照常输出 SUMMARY。`,
+    },
+  ];
+}
+
+/** Ask Alex to fix failing tests (or the implementation) and output the full project again. */
+export function buildAlexFixTestsMessages(files: ProjectFile[], failures: TestResult[]): ChatMsg[] {
+  const list = failures.map((f) => `- ${f.name}：${f.message}`).join('\n');
+  return [
+    { role: 'system', content: ALEX_SYSTEM },
+    {
+      role: 'user',
+      content: `【当前工程】\n${serializeFiles(files)}\n\n【自动测试失败】\n${list}\n\n请判断是实现错误还是测试断言错误并修复，保持功能不变。按规则输出全部文件（THINKING、PLAN、STEP、FILE、SUMMARY），SUMMARY 中说明修复了什么。`,
     },
   ];
 }

@@ -20,6 +20,7 @@ from models.apps import Apps
 from models.connectors import Connectors
 from models.folders import Folders
 from models.version_feedbacks import VersionFeedbacks
+from models.version_reports import VersionReports
 from models.version_stats import VersionStats
 from services.studio_project import (
     ProjectError,
@@ -206,6 +207,7 @@ async def delete_app(app_id: int, db: AsyncSession = Depends(get_db)):
     await _get_app(db, app_id)
     await db.execute(delete(VersionFeedbacks).where(VersionFeedbacks.app_id == app_id))
     await db.execute(delete(VersionStats).where(VersionStats.app_id == app_id))
+    await db.execute(delete(VersionReports).where(VersionReports.app_id == app_id))
     await db.execute(delete(AppVersions).where(AppVersions.app_id == app_id))
     await db.execute(delete(AppMemorySummaries).where(AppMemorySummaries.app_id == app_id))
     await db.execute(delete(Apps).where(Apps.id == app_id))
@@ -252,6 +254,24 @@ class FileIn(BaseModel):
     content: str
 
 
+class TestResultIn(BaseModel):
+    name: str
+    passed: bool
+    message: str = ""
+
+
+class PlanStepIn(BaseModel):
+    title: str
+    done: bool = False
+
+
+class ReportIn(BaseModel):
+    thinking: str = ""
+    plan: list[PlanStepIn] = []
+    summary: str = ""
+    tests: list[TestResultIn] = []
+
+
 class SaveVersionRequest(BaseModel):
     appId: Optional[int] = None
     prompt: str
@@ -261,6 +281,27 @@ class SaveVersionRequest(BaseModel):
     usage: UsageIn = UsageIn()
     durationMs: Optional[int] = None
     source: str = "ai"
+    report: Optional[ReportIn] = None
+
+
+def _report_dict(r: Optional[VersionReports]) -> Optional[dict[str, Any]]:
+    if r is None:
+        return None
+
+    def _load(text: Optional[str]) -> list[Any]:
+        try:
+            value = json.loads(text) if text else []
+        except json.JSONDecodeError:
+            return []
+        return value if isinstance(value, list) else []
+
+    return {
+        "thinking": r.thinking or "",
+        "plan": _load(r.plan),
+        "summary": r.summary or "",
+        "tests": _load(r.tests),
+        "testsPassed": r.tests_passed,
+    }
 
 
 VALID_SOURCES = {"ai", "restore", "edit"}
@@ -292,6 +333,10 @@ async def list_versions(app_id: int, db: AsyncSession = Depends(get_db)):
         .where(AppVersions.app_id == app_id)
         .order_by(AppVersions.iteration, AppVersions.id)
     )
+    reports = {
+        r.version_id: r
+        for r in (await db.scalars(select(VersionReports).where(VersionReports.app_id == app_id))).all()
+    }
     result = []
     for version, stats in (await db.execute(stmt)).all():
         result.append(
@@ -312,6 +357,7 @@ async def list_versions(app_id: int, db: AsyncSession = Depends(get_db)):
                 "durationMs": stats.duration_ms if stats else None,
                 "rating": stats.rating if stats else None,
                 "source": stats.source if stats else None,
+                "report": _report_dict(reports.get(version.id)),
             }
         )
     return result
@@ -501,8 +547,6 @@ async def save_version(body: SaveVersionRequest, db: AsyncSession = Depends(get_
         raise HTTPException(status_code=400, detail="无效的版本来源")
     try:
         if body.files is not None:
-            if not body.appId:
-                raise ProjectError("直接提交文件只能用于已有应用")
             files = [{"path": f.path, "content": f.content} for f in body.files]
         elif body.rawOutput:
             files = extract_files(body.rawOutput)
@@ -548,6 +592,19 @@ async def save_version(body: SaveVersionRequest, db: AsyncSession = Depends(get_
     await db.flush()
     duration = max(0, body.durationMs) if body.durationMs is not None else None
     db.add(VersionStats(app_id=app.id, version_id=version.id, duration_ms=duration, source=body.source))
+    report_row: Optional[VersionReports] = None
+    if body.report is not None:
+        rep = body.report
+        report_row = VersionReports(
+            app_id=app.id,
+            version_id=version.id,
+            thinking=rep.thinking[:8000],
+            plan=json.dumps([s.model_dump() for s in rep.plan[:12]], ensure_ascii=False),
+            summary=rep.summary[:6000],
+            tests=json.dumps([t.model_dump() for t in rep.tests[:50]], ensure_ascii=False),
+            tests_passed=bool(rep.tests) and all(t.passed for t in rep.tests),
+        )
+        db.add(report_row)
     app.title = title
     app.latest_iteration = iteration
     app.updated_at = datetime.now(timezone.utc)
@@ -555,7 +612,9 @@ async def save_version(body: SaveVersionRequest, db: AsyncSession = Depends(get_
     labels = await _labels_for_app(db, app.id)
     label = labels.get(version.id, str(iteration))
     data = _version_dict(version, label)
-    data.update({"durationMs": duration, "rating": None, "source": body.source})
+    data.update(
+        {"durationMs": duration, "rating": None, "source": body.source, "report": _report_dict(report_row)}
+    )
     if body.source == "ai":
         await _schedule_webhook_notice(db, f"Etomes：「{app.title}」已生成 v{label} 版本")
     return {"app": _app_dict(app, label), "version": data}

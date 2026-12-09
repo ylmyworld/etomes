@@ -3,7 +3,7 @@ import reactSource from './runtime/react.production.min.js?raw';
 import reactJsxSource from './runtime/react-jsx-runtime.production.min.js?raw';
 import reactDomSource from './runtime/react-dom.production.min.js?raw';
 import schedulerSource from './runtime/scheduler.production.min.js?raw';
-import type { ProjectFile } from './types';
+import type { ProjectFile, TestResult } from './types';
 
 export type BuildResult = { ok: true; html: string } | { ok: false; html: string; diagnostics: string[] };
 
@@ -191,11 +191,8 @@ function formatMessage(m: esbuild.Message): string {
   return `${where}${m.text}`.replace(/\/(?:workspace|home|tmp|usr)\/[^\s:]*/g, '<host>');
 }
 
-async function buildReact(files: Map<string, string>): Promise<BuildResult> {
-  await ensureEsbuild();
-  const runtime = await loadRuntime();
-
-  const plugin: esbuild.Plugin = {
+function vfsPlugin(files: Map<string, string>, runtime: Record<string, string>): esbuild.Plugin {
+  return {
     name: 'etomes-vfs',
     setup(build) {
       build.onResolve({ filter: /.*/ }, (args) => {
@@ -226,6 +223,12 @@ async function buildReact(files: Map<string, string>): Promise<BuildResult> {
       build.onLoad({ filter: /.*/, namespace: 'rt' }, (args) => ({ contents: runtime[args.path], loader: 'js' }));
     },
   };
+}
+
+async function buildReact(files: Map<string, string>): Promise<BuildResult> {
+  await ensureEsbuild();
+  const runtime = await loadRuntime();
+  const plugin = vfsPlugin(files, runtime);
 
   let result: esbuild.BuildResult;
   try {
@@ -273,6 +276,123 @@ async function buildVersion(files: ProjectFile[]): Promise<BuildResult> {
   // Legacy single-HTML / static versions are served as-is with the error probe.
   const html = map.get('index.html') ?? '';
   return { ok: true, html: injectHead(html, PROBE + EDITOR) };
+}
+
+/** Minimal Jest-style globals (describe / it / expect) used by generated tests/*.test.ts files. */
+const TEST_HARNESS = String.raw`(function(){
+var cases=[],stack=[];
+function fmt(v){try{var s=JSON.stringify(v);return s===undefined?String(v):s}catch(e){return String(v)}}
+function fail(m){throw new Error(m)}
+window.describe=function(n,f){stack.push(String(n));try{f()}finally{stack.pop()}};
+window.it=window.test=function(n,f){cases.push({file:window.__etomesFile||"",name:stack.concat(String(n)).join(" › "),fn:f})};
+window.__etomesLoadError=function(file,e){cases.push({file:file,name:"加载测试文件",fn:function(){throw e}})};
+window.expect=function(a){var api={
+toBe:function(b){if(!Object.is(a,b))fail("期望 "+fmt(b)+"，实际 "+fmt(a))},
+toEqual:function(b){if(fmt(a)!==fmt(b))fail("期望 "+fmt(b)+"，实际 "+fmt(a))},
+toBeTruthy:function(){if(!a)fail("期望为真值，实际 "+fmt(a))},
+toBeFalsy:function(){if(a)fail("期望为假值，实际 "+fmt(a))},
+toContain:function(b){if(a==null||typeof a.indexOf!=="function"||a.indexOf(b)<0)fail(fmt(a)+" 中不包含 "+fmt(b))},
+toHaveLength:function(n){if(a==null||a.length!==n)fail("期望长度 "+n+"，实际 "+(a==null?a:a.length))},
+toBeGreaterThan:function(b){if(!(a>b))fail("期望 "+fmt(a)+" 大于 "+fmt(b))},
+toBeLessThan:function(b){if(!(a<b))fail("期望 "+fmt(a)+" 小于 "+fmt(b))},
+toThrow:function(){var t=false;try{a()}catch(e){t=true}if(!t)fail("期望抛出异常，但没有抛出")}};
+api.not={
+toBe:function(b){if(Object.is(a,b))fail("期望不等于 "+fmt(b))},
+toEqual:function(b){if(fmt(a)===fmt(b))fail("期望不等于 "+fmt(b))},
+toContain:function(b){if(a!=null&&typeof a.indexOf==="function"&&a.indexOf(b)>=0)fail(fmt(a)+" 中不应包含 "+fmt(b))}};
+return api};
+window.__etomesRun=async function(){var out=[];for(var i=0;i<cases.length;i++){var c=cases[i];var name=(c.file?c.file.replace(/^tests\//,"")+" › ":"")+c.name;try{await c.fn();out.push({name:name,passed:true,message:""})}catch(e){out.push({name:name,passed:false,message:String(e&&e.message||e).slice(0,300)})}}return out};
+})();`;
+
+const TEST_TIMEOUT_MS = 10_000;
+
+function runInSandbox(html: string, token: string): Promise<TestResult[]> {
+  return new Promise((resolve) => {
+    const frame = document.createElement('iframe');
+    frame.setAttribute('sandbox', 'allow-scripts');
+    frame.setAttribute('aria-hidden', 'true');
+    frame.style.cssText = 'position:fixed;left:-9999px;top:0;width:1px;height:1px;border:0;visibility:hidden';
+    const done = (results: TestResult[]) => {
+      clearTimeout(timer);
+      window.removeEventListener('message', onMessage);
+      frame.remove();
+      resolve(results);
+    };
+    const onMessage = (event: MessageEvent) => {
+      if (event.source !== frame.contentWindow) return;
+      const data = event.data as { __etomesTest?: string; results?: unknown } | null;
+      if (!data || data.__etomesTest !== token || !Array.isArray(data.results)) return;
+      done(
+        data.results.map((r) => {
+          const item = r as Partial<TestResult>;
+          return {
+            name: String(item.name ?? '未命名用例').slice(0, 200),
+            passed: item.passed === true,
+            message: String(item.message ?? '').slice(0, 300),
+          };
+        })
+      );
+    };
+    const timer = setTimeout(
+      () => done([{ name: '测试运行', passed: false, message: `测试运行超过 ${TEST_TIMEOUT_MS / 1000} 秒未结束` }]),
+      TEST_TIMEOUT_MS
+    );
+    window.addEventListener('message', onMessage);
+    frame.srcdoc = html;
+    document.body.appendChild(frame);
+  });
+}
+
+/** Bundle and run every tests/*.test.ts in an isolated sandbox; no network and no AI calls. */
+export async function runTests(files: ProjectFile[]): Promise<TestResult[]> {
+  const testPaths = files
+    .map((f) => f.path)
+    .filter((p) => /^tests\/.+\.test\.ts$/.test(p))
+    .sort();
+  if (!testPaths.length) return [];
+  try {
+    await ensureEsbuild();
+  } catch (error) {
+    return [{ name: '测试引擎', passed: false, message: `预览引擎初始化失败：${error instanceof Error ? error.message : String(error)}` }];
+  }
+  const runtime = await loadRuntime();
+  const map = new Map(files.map((f) => [f.path, f.content]));
+  const results: TestResult[] = [];
+  const scripts: string[] = [];
+  for (const path of testPaths) {
+    try {
+      const built = await esbuild.build({
+        entryPoints: [path],
+        bundle: true,
+        write: false,
+        outdir: '/out',
+        format: 'iife',
+        platform: 'browser',
+        target: 'es2020',
+        jsx: 'automatic',
+        logLevel: 'silent',
+        define: { 'process.env.NODE_ENV': '"production"' },
+        plugins: [vfsPlugin(map, runtime)],
+      });
+      const js = built.outputFiles?.find((f) => f.path.endsWith('.js'))?.text ?? '';
+      const file = JSON.stringify(path);
+      scripts.push(
+        `<script>window.__etomesFile=${file};try{${js.replace(/<\/script/gi, '<\\/script')}}catch(e){window.__etomesLoadError(${file},e)}</script>`
+      );
+    } catch (error) {
+      const failure = error as esbuild.BuildFailure;
+      const detail = failure.errors?.length ? failure.errors.map(formatMessage).join('；') : String(error);
+      results.push({ name: `${path.replace(/^tests\//, '')} › 编译`, passed: false, message: detail.slice(0, 300) });
+    }
+  }
+  if (scripts.length) {
+    const token = Math.random().toString(36).slice(2);
+    const html = `<!doctype html><html><head><meta charset="utf-8"></head><body><div id="root"></div><script>${TEST_HARNESS}</script>${scripts.join('')}<script>window.__etomesRun().then(function(r){parent.postMessage({__etomesTest:${JSON.stringify(token)},results:r},"*")})</script></body></html>`;
+    const ran = await runInSandbox(html, token);
+    if (!ran.length) results.push({ name: '测试用例', passed: false, message: '测试文件中没有任何 it/test 用例' });
+    results.push(...ran);
+  }
+  return results;
 }
 
 /** Build a version once; results are cached per versionId (LRU 4) and in-flight builds are shared. */

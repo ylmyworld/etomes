@@ -10,9 +10,14 @@ import {
   TokenLimitError,
   estimateTokens,
   streamChat,
+  type ChatMsg,
 } from '@/lib/etomes/llm';
+import { extractFiles, lastStep, parsePlan, parseSummary, parseThinking } from '@/lib/etomes/plan';
+import { runTests } from '@/lib/etomes/preview';
 import {
   REVIEW_MAX_TOKENS,
+  buildAlexFixTestsMessages,
+  buildAlexResumeMessages,
   buildAlexBuildMessages,
   buildAlexIterateMessages,
   buildAlexNewMessages,
@@ -33,6 +38,7 @@ import {
   type ProjectFile,
   type ProjectState,
   type RunRequest,
+  type TestResult,
   type TimelineItem,
   type TokenUsage,
   type VersionMeta,
@@ -51,6 +57,7 @@ type SavedVersion = AppVersion & {
   durationMs: number | null;
   rating: VersionRating;
   source: VersionSource | null;
+  report?: VersionMeta['report'];
 };
 
 interface SaveResponse {
@@ -59,6 +66,18 @@ interface SaveResponse {
 }
 
 export type TextEditResult = 'saved' | 'fallback' | 'busy' | 'failed';
+
+interface AlexJob {
+  messages: ChatMsg[];
+  appId: number | null;
+  brief: string | null;
+  promptRecord: string;
+  startedAt: number;
+  promptChars: number;
+  completionChars: number;
+}
+
+const MAX_TEST_FIXES = 3;
 
 const uid = () => Math.random().toString(36).slice(2, 10);
 const ZERO_USAGE: TokenUsage = { promptTokens: 0, completionTokens: 0, totalTokens: 0, estimated: false };
@@ -93,6 +112,7 @@ function metaFromSaved(version: SavedVersion, usage: TokenUsage): VersionMeta {
     durationMs: version.durationMs,
     rating: version.rating,
     source: version.source,
+    report: version.report ?? null,
   };
 }
 
@@ -106,6 +126,20 @@ function timelineFromVersions(versions: VersionMeta[]): TimelineItem[] {
       items.push({ kind: 'user', id: `u-${v.id}`, content: v.prompt, references: [], attachments: [] });
       if (v.iteration === 1 && v.brief) {
         items.push({ kind: 'agent', id: `m-${v.id}`, role: 'mike', content: v.brief, streaming: false, steps: [] });
+      }
+      if (v.report) {
+        items.push({
+          kind: 'agent',
+          id: `r-${v.id}`,
+          role: 'alex',
+          content: '',
+          streaming: false,
+          steps: [],
+          thinking: v.report.thinking,
+          plan: v.report.plan.map((p, i) => ({ index: i + 1, title: p.title, done: p.done })),
+          summary: v.report.summary,
+          tests: v.report.tests,
+        });
       }
     }
     items.push({ kind: 'version', id: `v-${v.id}`, meta: v });
@@ -123,6 +157,10 @@ export function usePipeline(onCreated?: (appId: number) => void) {
   const runningRef = useRef(false);
   const abortRef = useRef<AbortController | null>(null);
   const confirmRef = useRef<((result: ConfirmResult) => void) | null>(null);
+  const resumeRef = useRef(new Map<string, { job: AlexJob; completePrefix: string }>());
+  const pausedRef = useRef(false);
+  const itemsRef = useRef<TimelineItem[]>([]);
+  itemsRef.current = items;
   const onCreatedRef = useRef(onCreated);
   onCreatedRef.current = onCreated;
   projectRef.current = project;
@@ -375,12 +413,183 @@ export function usePipeline(onCreated?: (appId: number) => void) {
     [patchVersion]
   );
 
+  /**
+   * Stream Alex's output, then run the generated tests (auto-fixing up to MAX_TEST_FIXES times)
+   * and save the version together with its report. On abort, keep a resumable checkpoint.
+   */
+  const executeAlex = useCallback(
+    async (job: AlexJob, alexId: string, prefix: string, streamMessages: ChatMsg[], signal: AbortSignal) => {
+      let partial = '';
+      patchAgent(alexId, (a) => ({ ...a, content: prefix, streaming: true, failed: false, paused: undefined }));
+      const flushTimer = { t: null as ReturnType<typeof setTimeout> | null };
+      const flush = () => {
+        flushTimer.t = null;
+        const text = prefix + partial;
+        patchAgent(alexId, (a) => ({ ...a, content: text }));
+      };
+      let raw: string;
+      try {
+        const res = await streamChat({
+          model: ALEX_MODEL,
+          messages: streamMessages,
+          maxTokens: ALEX_MAX_TOKENS,
+          agent: 'Alex',
+          signal,
+          onToken: (t) => {
+            partial += t;
+            if (!flushTimer.t) flushTimer.t = setTimeout(flush, 60);
+          },
+        });
+        if (flushTimer.t) clearTimeout(flushTimer.t);
+        raw = prefix + res.content;
+        job.promptChars += res.promptChars;
+        job.completionChars += res.content.length;
+      } catch (error) {
+        if (flushTimer.t) clearTimeout(flushTimer.t);
+        const text = prefix + partial;
+        if (error instanceof AbortedError || signal.aborted) {
+          const { completePrefix } = extractFiles(text);
+          const step = Math.max(1, lastStep(text));
+          const resumeId = uid();
+          resumeRef.current.set(resumeId, { job, completePrefix: completePrefix || text.slice(0, text.search(/^FILE:/m) >>> 0) });
+          pausedRef.current = true;
+          patchAgent(alexId, (a) => ({ ...a, content: text, streaming: false, paused: { resumeId, step } }));
+        } else {
+          patchAgent(alexId, (a) => ({ ...a, content: text, streaming: false, failed: true }));
+        }
+        throw error;
+      }
+      patchAgent(alexId, (a) => ({ ...a, content: raw, streaming: false }));
+      addStep(alexId, { type: 'activity', text: '解析 FILE 协议并校验工程' });
+
+      let { files } = extractFiles(raw);
+      let reportRaw = raw;
+      let tests: TestResult[] = [];
+      for (let attempt = 0; ; attempt++) {
+        patchAgent(alexId, (a) => ({ ...a, testing: true }));
+        try {
+          tests = await runTests(files);
+        } catch (error) {
+          tests = [{ name: '测试运行', passed: false, message: errorMessage(error) }];
+        }
+        if (!tests.length) tests = [{ name: '测试文件检查', passed: false, message: '缺少 tests/*.test.ts 测试文件' }];
+        const failures = tests.filter((t) => !t.passed);
+        patchAgent(alexId, (a) => ({ ...a, testing: false, tests }));
+        addStep(alexId, {
+          type: failures.length ? 'warning' : 'tool',
+          text: failures.length ? `测试未通过：${failures.length}/${tests.length} 条失败` : 'run_tests',
+          detail: failures.length ? undefined : `${tests.length} 条测试全部通过`,
+        });
+        if (!failures.length) break;
+        if (attempt >= MAX_TEST_FIXES) {
+          throw new Error(`自动修复 ${MAX_TEST_FIXES} 次后测试仍未通过，本轮未保存版本。失败用例：${failures.map((f) => f.name).join('、')}`);
+        }
+        if (signal.aborted) throw new AbortedError();
+        addStep(alexId, { type: 'activity', text: `第 ${attempt + 1} 次自动修复测试失败` });
+        const res = await streamChat({
+          model: ALEX_MODEL,
+          messages: buildAlexFixTestsMessages(files, failures),
+          maxTokens: ALEX_MAX_TOKENS,
+          agent: 'Alex',
+          signal,
+          onToken: () => undefined,
+        });
+        job.promptChars += res.promptChars;
+        job.completionChars += res.content.length;
+        const fixed = extractFiles(res.content).files;
+        if (fixed.length) {
+          const map = new Map(files.map((f) => [f.path, f]));
+          fixed.forEach((f) => map.set(f.path, f));
+          files = [...map.values()];
+        }
+        if (parseSummary(res.content)) reportRaw = res.content;
+      }
+
+      const usage: TokenUsage = {
+        promptTokens: estimateTokens(job.promptChars),
+        completionTokens: estimateTokens(job.completionChars),
+        totalTokens: estimateTokens(job.promptChars) + estimateTokens(job.completionChars),
+        estimated: true,
+      };
+      const report = {
+        thinking: parseThinking(raw),
+        plan: parsePlan(raw, true).map((p) => ({ title: p.title, done: true })),
+        summary: parseSummary(reportRaw) || parseSummary(raw),
+        tests,
+      };
+      patchAgent(alexId, (a) => ({ ...a, thinking: report.thinking, plan: parsePlan(raw, true), summary: report.summary }));
+      let saved: SaveResponse;
+      try {
+        saved = await studioApi<SaveResponse>('/versions', 'POST', {
+          appId: job.appId,
+          prompt: job.promptRecord,
+          files,
+          brief: job.brief,
+          usage,
+          durationMs: Date.now() - job.startedAt,
+          source: 'ai',
+          report,
+        });
+      } catch (error) {
+        patchAgent(alexId, (a) => ({ ...a, failed: true }));
+        throw new Error(`工程校验未通过，本轮未保存版本：${errorMessage(error)}`);
+      }
+      const { app, version } = saved;
+      addStep(alexId, { type: 'tool', text: 'write_file', detail: `${version.files.length} 个文件已写入 v${version.label}` });
+      addStep(alexId, { type: 'tool', text: 'render_preview', detail: `构建预览 v${version.label}` });
+      applySaved(saved, usage);
+      if (job.appId === null) onCreatedRef.current?.(app.id);
+    },
+    [addStep, applySaved, patchAgent]
+  );
+
+  /** Continue a paused Alex run from its last checkpoint. */
+  const resume = useCallback(
+    async (itemId: string) => {
+      const item = itemsRef.current.find((it) => it.kind === 'agent' && it.id === itemId);
+      if (!item || item.kind !== 'agent' || !item.paused || runningRef.current) return;
+      const checkpoint = resumeRef.current.get(item.paused.resumeId);
+      if (!checkpoint) return;
+      const step = item.paused.step;
+      runningRef.current = true;
+      setRunning(true);
+      pausedRef.current = false;
+      const controller = new AbortController();
+      abortRef.current = controller;
+      resumeRef.current.delete(item.paused.resumeId);
+      activity(`从第 ${step} 步继续生成`);
+      patchAgent(itemId, (a) => ({ ...a, resumed: true }));
+      try {
+        const prefix = checkpoint.completePrefix;
+        await executeAlex(
+          checkpoint.job,
+          itemId,
+          prefix ? `${prefix}\n` : '',
+          prefix ? buildAlexResumeMessages(checkpoint.job.messages, prefix, step) : checkpoint.job.messages,
+          controller.signal
+        );
+      } catch (error) {
+        if (error instanceof AbortedError || controller.signal.aborted) {
+          activity('已暂停生成，可点击“继续生成”从断点续传');
+        } else {
+          push({ kind: 'error', id: uid(), content: errorMessage(error) });
+        }
+      } finally {
+        runningRef.current = false;
+        abortRef.current = null;
+        setRunning(false);
+      }
+    },
+    [activity, executeAlex, patchAgent, push]
+  );
+
   const run = useCallback(
     async (req: RunRequest) => {
       const prompt = req.prompt.trim();
       if (!prompt || runningRef.current) return;
       runningRef.current = true;
       setRunning(true);
+      pausedRef.current = false;
       const startedAt = Date.now();
       const controller = new AbortController();
       abortRef.current = controller;
@@ -494,64 +703,23 @@ export function usePipeline(onCreated?: (appId: number) => void) {
           : buildMode
             ? buildAlexBuildMessages(aiPrompt, attachments)
             : buildAlexNewMessages(aiPrompt, brief ?? fallbackBrief(prompt), attachments, userRevised);
-        let raw: string;
-        try {
-          const res = await streamChat({
-            model: ALEX_MODEL,
-            messages,
-            maxTokens: ALEX_MAX_TOKENS,
-            agent: 'Alex',
-            signal,
-            onToken: alex.add,
-          });
-          alex.flush();
-          raw = res.content;
-          promptChars += res.promptChars;
-          completionChars += res.content.length;
-        } catch (error) {
-          alex.flush();
-          patchAgent(alex.id, (a) => ({ ...a, streaming: false, failed: true }));
-          throw error;
-        }
-        patchAgent(alex.id, (a) => ({ ...a, streaming: false }));
-        addStep(alex.id, { type: 'activity', text: '解析 FILE 协议并校验工程' });
-
-        const usage: TokenUsage = {
-          promptTokens: estimateTokens(promptChars),
-          completionTokens: estimateTokens(completionChars),
-          totalTokens: estimateTokens(promptChars) + estimateTokens(completionChars),
-          estimated: true,
-        };
         const notes = [
           contexts.length ? `[引用] ${contexts.map((c) => c.label).join('、')}` : '',
           attachments.length ? `[附件] ${attachments.map((a) => a.name).join('、')}` : '',
         ].filter(Boolean);
-        const promptRecord = [prompt, ...notes].join('\n');
-
-        let saved: SaveResponse;
-        try {
-          saved = await studioApi<SaveResponse>('/versions', 'POST', {
-            appId: current.appId,
-            prompt: promptRecord,
-            rawOutput: raw,
-            brief,
-            usage,
-            durationMs: Date.now() - startedAt,
-            source: 'ai',
-          });
-        } catch (error) {
-          patchAgent(alex.id, (a) => ({ ...a, failed: true }));
-          throw new Error(`工程校验未通过，本轮未保存版本：${errorMessage(error)}`);
-        }
-
-        const { app, version } = saved;
-        addStep(alex.id, { type: 'tool', text: 'write_file', detail: `${version.files.length} 个文件已写入 v${version.label}` });
-        addStep(alex.id, { type: 'tool', text: 'render_preview', detail: `构建预览 v${version.label}` });
-        applySaved(saved, usage);
-        if (!isIterate) onCreatedRef.current?.(app.id);
+        const job: AlexJob = {
+          messages,
+          appId: current.appId,
+          brief,
+          promptRecord: [prompt, ...notes].join('\n'),
+          startedAt,
+          promptChars,
+          completionChars,
+        };
+        await executeAlex(job, alex.id, '', messages, signal);
       } catch (error) {
         if (error instanceof AbortedError || signal.aborted) {
-          activity('已停止生成，本轮未保存版本');
+          activity(pausedRef.current ? '已暂停生成，可点击“继续生成”从断点续传' : '已停止生成，本轮未保存版本');
         } else {
           push({ kind: 'error', id: uid(), content: errorMessage(error) });
         }
@@ -561,7 +729,7 @@ export function usePipeline(onCreated?: (appId: number) => void) {
         setRunning(false);
       }
     },
-    [activity, addStep, applySaved, patchAgent, push, startAgent, waitForConfirm]
+    [activity, addStep, executeAlex, patchAgent, push, startAgent, waitForConfirm]
   );
 
   const stop = useCallback(() => abortRef.current?.abort(), []);
@@ -578,6 +746,7 @@ export function usePipeline(onCreated?: (appId: number) => void) {
     loadError,
     awaitingConfirm,
     run,
+    resume,
     stop,
     load,
     respond,

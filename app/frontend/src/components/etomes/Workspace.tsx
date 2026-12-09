@@ -132,6 +132,7 @@ export function Workspace({ appId, initialPrompt = '' }: Props) {
     loadError,
     awaitingConfirm,
     run,
+    resume,
     stop,
     load,
     respond,
@@ -449,6 +450,7 @@ export function Workspace({ appId, initialPrompt = '' }: Props) {
               <AgentTheater
                 items={items}
                 onRespond={respond}
+                onResume={resume}
                 versionActions={versionActions}
                 onFollowup={(text) =>
                   addContext({ kind: 'quote', label: `追问：${clip(text, 14)}`, content: text })

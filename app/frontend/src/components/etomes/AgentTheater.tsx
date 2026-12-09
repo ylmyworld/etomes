@@ -50,6 +50,15 @@ import { TOPUP_URL, isBalanceMessage } from '@/lib/etomes/llm';
 import { fuzzyMatch, type MatchRange } from '@/lib/etomes/fuzzy';
 import type { AgentRole, ConfirmResult, TimelineItem, VersionMeta, VersionRating } from '@/lib/etomes/types';
 import { cn } from '@/lib/utils';
+import { lastStep, parsePlan, parseSummary, parseThinking } from '@/lib/etomes/plan';
+import {
+  CircleCheck as PlanDoneIcon,
+  Circle as PlanTodoIcon,
+  Lightbulb as ThinkIcon,
+  FlaskConical as TestIcon,
+  PlayCircle as ResumeIcon,
+  XCircle as TestFailIcon,
+} from 'lucide-react';
 
 const ROLES: Record<AgentRole, { name: string; title: string; color: string; bg: string }> = {
   mike: { name: 'Mike', title: '产品经理', color: 'text-mike', bg: 'bg-mike' },
@@ -456,10 +465,12 @@ function AgentTurn({
   item,
   query,
   onFollowup,
+  onResume,
 }: {
   item: Extract<TimelineItem, { kind: 'agent' }>;
   query: string;
   onFollowup?: (text: string) => void;
+  onResume?: (id: string) => void;
 }) {
   const role = ROLES[item.role];
   const [stepsOpen, setStepsOpen] = useState(true);
@@ -543,6 +554,9 @@ function AgentTurn({
             </div>
           ) : null
         ) : (
+          <>
+          <AlexReport item={item} onResume={onResume} />
+          {item.content && (
           <div className="mt-2 overflow-hidden rounded-xl border border-et-line bg-et-card">
             <button
               type="button"
@@ -569,8 +583,113 @@ function AgentTurn({
               </pre>
             )}
           </div>
+          )}
+          </>
         )}
       </div>
+    </div>
+  );
+}
+
+/** Alex's thinking, step checklist, implementation summary, test results and resume control. */
+function AlexReport({
+  item,
+  onResume,
+}: {
+  item: Extract<TimelineItem, { kind: 'agent' }>;
+  onResume?: (id: string) => void;
+}) {
+  const [thinkOpen, setThinkOpen] = useState(false);
+  const thinking = item.thinking ?? parseThinking(item.content);
+  const plan = item.plan ?? parsePlan(item.content, false);
+  const summary = item.summary ?? parseSummary(item.content);
+  const tests = item.tests ?? [];
+  const current = item.streaming ? lastStep(item.content) : 0;
+  const passed = tests.filter((t) => t.passed).length;
+
+  return (
+    <div className="mt-2 space-y-2">
+      {thinking && (
+        <div className="rounded-xl border border-et-line bg-et-card px-3 py-2">
+          <button
+            type="button"
+            onClick={() => setThinkOpen((v) => !v)}
+            className="flex w-full items-center gap-1.5 text-left text-[12px] text-et-muted hover:text-et-fg"
+          >
+            <ThinkIcon className="h-3.5 w-3.5" />
+            <span className="flex-1">思考过程</span>
+            {thinkOpen ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
+          </button>
+          {(thinkOpen || (item.streaming && !plan.length)) && (
+            <p className="mt-1.5 whitespace-pre-wrap text-[12px] leading-5 text-et-muted">{thinking}</p>
+          )}
+        </div>
+      )}
+      {plan.length > 0 && (
+        <div className="rounded-xl border border-et-line bg-et-card px-3 py-2">
+          <p className="mb-1 text-[12px] font-medium text-et-fg">
+            执行步骤 · {plan.filter((p) => p.done).length}/{plan.length} 已完成
+          </p>
+          <ul className="space-y-1">
+            {plan.map((p) => {
+              const active = item.streaming && p.index === current;
+              return (
+                <li key={p.index} className="flex items-center gap-2 text-[12px]">
+                  {p.done ? (
+                    <PlanDoneIcon className="h-3.5 w-3.5 shrink-0 text-emerald-500" />
+                  ) : active ? (
+                    <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-et-subtle" />
+                  ) : (
+                    <PlanTodoIcon className="h-3.5 w-3.5 shrink-0 text-et-subtle" />
+                  )}
+                  <span className={cn(p.done ? 'text-et-muted line-through' : 'text-et-fg')}>
+                    {p.index}. {p.title}
+                  </span>
+                  {item.paused && p.index === item.paused.step && (
+                    <span className="text-[10px] text-mike">已暂停</span>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      )}
+      {item.paused && !item.streaming && onResume && (
+        <Button size="sm" variant="secondary" onClick={() => onResume(item.id)} className="h-7 text-[12px]">
+          <ResumeIcon className="mr-1 h-3.5 w-3.5" />
+          从第 {item.paused.step} 步继续生成
+        </Button>
+      )}
+      {(item.testing || tests.length > 0) && (
+        <div className="rounded-xl border border-et-line bg-et-card px-3 py-2">
+          <p className="flex items-center gap-1.5 text-[12px] font-medium text-et-fg">
+            <TestIcon className="h-3.5 w-3.5" />
+            {item.testing ? '正在自动运行测试…' : `测试结果：${passed}/${tests.length} 通过`}
+          </p>
+          {!item.testing && (
+            <ul className="mt-1 space-y-0.5">
+              {tests.map((t, i) => (
+                <li key={i} className="flex items-start gap-1.5 text-[11px]">
+                  {t.passed ? (
+                    <PlanDoneIcon className="mt-0.5 h-3 w-3 shrink-0 text-emerald-500" />
+                  ) : (
+                    <TestFailIcon className="mt-0.5 h-3 w-3 shrink-0 text-danger" />
+                  )}
+                  <span className="text-et-muted">
+                    {t.name}
+                    {!t.passed && t.message && <span className="text-danger">：{t.message}</span>}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+      {summary && !item.streaming && (
+        <div className="et-brief rounded-xl border border-et-line bg-et-card px-3 py-2.5">
+          <div dangerouslySetInnerHTML={{ __html: renderMarkdown(summary) }} />
+        </div>
+      )}
     </div>
   );
 }
@@ -753,9 +872,10 @@ interface Props {
   onRespond: (result: ConfirmResult) => void;
   versionActions: VersionActions;
   onFollowup?: (text: string) => void;
+  onResume?: (id: string) => void;
 }
 
-export function AgentTheater({ items, onRespond, versionActions, onFollowup }: Props) {
+export function AgentTheater({ items, onRespond, versionActions, onFollowup, onResume }: Props) {
   const ref = useRef<HTMLDivElement>(null);
   const stickRef = useRef(true);
   const [searchOpen, setSearchOpen] = useState(false);
@@ -978,7 +1098,7 @@ export function AgentTheater({ items, onRespond, versionActions, onFollowup }: P
               node = <VersionCard meta={item.meta} actions={versionActions} query={hq} />;
               break;
             default:
-              node = <AgentTurn item={item} query={hq} onFollowup={onFollowup} />;
+              node = <AgentTurn item={item} query={hq} onFollowup={onFollowup} onResume={onResume} />;
           }
           return (
             <div

@@ -16,6 +16,7 @@ REQUIRED_FILES = [
 ]
 MIN_FILES = 10
 MAX_FILES = 16
+MAX_SUPPORT_FILES = 8
 MAX_PATH_LEN = 200
 MAX_FILE_CHARS = 120_000
 MAX_TOTAL_CHARS = 500_000
@@ -87,10 +88,27 @@ def _check_package_json(content: str) -> None:
         )
 
 
-def validate_project(files: list[dict[str, str]]) -> None:
-    count = len(files)
+def is_doc_path(path: str) -> bool:
+    return path.startswith("docs/") and path.endswith(".md")
+
+
+def is_test_path(path: str) -> bool:
+    return path.startswith("tests/") and path.endswith(".test.ts")
+
+
+def validate_project(files: list[dict[str, str]], require_tests: bool = False) -> None:
+    """Validate a generated project; docs/*.md and tests/*.test.ts are counted separately."""
+    support = [f for f in files if is_doc_path(f["path"]) or is_test_path(f["path"])]
+    count = len(files) - len(support)
     if count < MIN_FILES or count > MAX_FILES:
-        raise ProjectError(f"工程文件数为 {count}，必须在 {MIN_FILES}–{MAX_FILES} 之间")
+        raise ProjectError(f"工程代码文件数为 {count}，必须在 {MIN_FILES}–{MAX_FILES} 之间")
+    if len(support) > MAX_SUPPORT_FILES:
+        raise ProjectError(f"docs/ 与 tests/ 文件合计不能超过 {MAX_SUPPORT_FILES} 个")
+    if require_tests:
+        if not any(is_doc_path(f["path"]) for f in support):
+            raise ProjectError("缺少 docs/ 下的说明文档（.md）")
+        if not any(is_test_path(f["path"]) for f in support):
+            raise ProjectError("缺少 tests/ 下的测试用例（.test.ts）")
     by_path = {f["path"]: f["content"] for f in files}
     missing = [p for p in REQUIRED_FILES if p not in by_path]
     if missing:
@@ -102,8 +120,13 @@ def validate_project(files: list[dict[str, str]]) -> None:
         if len(content) > MAX_FILE_CHARS:
             raise ProjectError(f"{path} 超过单文件 {MAX_FILE_CHARS} 字符上限")
         total += len(content)
-        if path not in REQUIRED_FILES and (not path.startswith("src/") or not path.endswith(EXTRA_EXTS)):
-            raise ProjectError(f"额外文件必须位于 src/ 且为 TS/TSX/CSS/JSON：{path}")
+        if (
+            path not in REQUIRED_FILES
+            and not is_doc_path(path)
+            and not is_test_path(path)
+            and (not path.startswith("src/") or not path.endswith(EXTRA_EXTS))
+        ):
+            raise ProjectError(f"额外文件必须位于 src/（TS/TSX/CSS/JSON）、docs/（.md）或 tests/（.test.ts）：{path}")
     if total > MAX_TOTAL_CHARS:
         raise ProjectError(f"工程总大小超过 {MAX_TOTAL_CHARS} 字符上限")
 
