@@ -40,17 +40,25 @@ export function ModePicker({ value, onChange, hideOnline = false, compact = fals
 
   /** Open the system folder picker; browsers without the API fall back to a directory input. */
   const pickDirectory = async () => {
-    const picker = (window as unknown as { showDirectoryPicker?: (o?: object) => Promise<FileSystemDirectoryHandle> })
-      .showDirectoryPicker;
-    if (!picker) {
+    const w = window as unknown as { showDirectoryPicker?: (o?: object) => Promise<FileSystemDirectoryHandle> };
+    // The File System Access API is blocked in cross-origin iframes (e.g. embedded previews).
+    let embedded = false;
+    try {
+      embedded = window.self !== window.top;
+    } catch {
+      embedded = true;
+    }
+    if (typeof w.showDirectoryPicker !== 'function' || embedded) {
       fallbackRef.current?.click();
       return;
     }
     try {
-      const handle = await picker({ mode: 'readwrite' });
+      // Call as a method so `this` stays bound to window (otherwise: Illegal invocation).
+      const handle = await w.showDirectoryPicker({ mode: 'readwrite' });
       onChange({ ...value, workdir: value.workdir.trim() || handle.name, dirHandle: handle });
     } catch (error) {
-      if ((error as DOMException)?.name !== 'AbortError') toast.error('无法打开本地目录，请手动输入路径');
+      if ((error as DOMException)?.name === 'AbortError') return;
+      fallbackRef.current?.click();
     }
   };
 
