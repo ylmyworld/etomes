@@ -26,12 +26,14 @@ import type {
   AppVersion,
   ProjectFile,
   PromptContext,
+  RunRequest,
   TokenUsage,
   VersionMeta,
   VersionRating,
 } from '@/lib/etomes/types';
 import { cn } from '@/lib/utils';
 import { AgentTheater, type VersionActions } from './AgentTheater';
+import { QueuePanel } from './QueuePanel';
 import { ModePicker, ModeSection, modeError } from './ModePicker';
 import {
   Dialog,
@@ -177,6 +179,7 @@ export function Workspace({ appId, initialPrompt = '' }: Props) {
     return Number.isFinite(saved) && saved >= MIN_CHAT_WIDTH ? saved : null;
   });
   const splitRef = useRef<HTMLDivElement>(null);
+  const [queue, setQueue] = useState<{ id: string; req: RunRequest }[]>([]);
   const [editorMode, setEditorMode] = useState<EditorMode>('off');
   const [viewing, setViewing] = useState<{ meta: VersionMeta; version: AppVersion } | null>(null);
   const [viewLoadingId, setViewLoadingId] = useState<number | null>(null);
@@ -239,6 +242,41 @@ export function Workspace({ appId, initialPrompt = '' }: Props) {
   useEffect(() => {
     if (chatWidth) localStorage.setItem(CHAT_WIDTH_KEY, String(chatWidth));
   }, [chatWidth]);
+
+  /** Queue new prompts while a run is in flight, then send them one by one. */
+  const submitOrQueue = useCallback(
+    (req: RunRequest) => {
+      if (runningRef.current) {
+        setQueue((prev) => [...prev, { id: ctxId(), req }]);
+        toast.success('已加入队列，当前任务完成后自动发送');
+        return;
+      }
+      run(req);
+    },
+    [run]
+  );
+
+  const sendQueued = useCallback(
+    (id: string) => {
+      const item = queue.find((q) => q.id === id);
+      if (!item) return;
+      setQueue((prev) => prev.filter((q) => q.id !== id));
+      if (runningRef.current) {
+        stop();
+        setTimeout(() => run(item.req), 120);
+      } else {
+        run(item.req);
+      }
+    },
+    [queue, run, stop]
+  );
+
+  useEffect(() => {
+    if (running || !queue.length) return;
+    const [next, ...rest] = queue;
+    setQueue(rest);
+    run(next.req);
+  }, [running, queue, run]);
 
   /** Persist a permission change made from the chat toolbar of an existing project. */
   const updatePermission = (next: ModeConfig) => {
@@ -636,6 +674,11 @@ export function Workspace({ appId, initialPrompt = '' }: Props) {
                 }
               />
               <div className="shrink-0 px-3 pb-3 pt-2">
+                <QueuePanel
+                  items={queue}
+                  onSendNow={sendQueued}
+                  onRemove={(id) => setQueue((prev) => prev.filter((q) => q.id !== id))}
+                />
                 <ChatInput
                   variant="dock"
                   running={running}
@@ -643,7 +686,7 @@ export function Workspace({ appId, initialPrompt = '' }: Props) {
                   contexts={contexts}
                   onRemoveContext={(id) => setContexts((prev) => prev.filter((c) => c.id !== id))}
                   onClearContexts={() => setContexts([])}
-                  onSubmit={run}
+                  onSubmit={submitOrQueue}
                   onStop={stop}
                   projectMode={appMode}
                   onProjectModeChange={updatePermission}

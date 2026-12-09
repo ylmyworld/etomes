@@ -13,6 +13,7 @@ last_updated: 2026-12-01T14:59:25Z
 |----|------|----------|--------|------|
 
 ## Progress Log
+- 生成中再次输入会进入消息队列（QueuePanel：序号、内容、立即发送、移除），当前任务结束后按序自动发送；对话/预览分隔条支持拖拽改宽并记忆；权限控制移到输入框工具栏；tsc/lint/build 通过。
 - 本地/远程模式新增操作权限（手动审批/自动审批/完全访问）：apps 表加 permission 字段，创建与模式切换时随项目保存并在模式概要展示；tsc/lint/build 通过。
 - 新增三种项目模式（线上/本地/远程）：apps 表加 mode/workdir/remote_host，创建时在首页选择并随首个版本落库，顶栏可切换模式（转本地/远程时导出代码包），自动生成的 apps CRUD 路由已清空；tsc/lint/build/verify 通过。
 - Alex 输出协议新增 THINKING/PLAN/STEP/SUMMARY + docs/tests；自动运行测试（最多修复 3 次）后带报告保存（version_reports）；支持暂停与断点续传；lint/build/verify 通过。
