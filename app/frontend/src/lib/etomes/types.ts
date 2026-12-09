@@ -45,15 +45,25 @@ export interface AppVersion {
 /** Where a project's code lives: Etomes cloud, a local directory, or a remote server / WSL path. */
 export type ProjectMode = 'online' | 'local' | 'remote';
 
+/** Approval level for local / remote projects: ask every time, auto-approve safe ops, or full access. */
+export type ModePermission = 'manual' | 'auto' | 'full';
+
+export const PERMISSION_LABELS: Record<ModePermission, string> = {
+  manual: '手动审批',
+  auto: '自动审批',
+  full: '完全访问',
+};
+
 export interface ModeConfig {
   mode: ProjectMode;
   workdir: string;
   remoteHost: string;
+  permission: ModePermission;
   /** Browser directory handle picked in local mode; lets us write files directly. Not persisted. */
   dirHandle?: FileSystemDirectoryHandle | null;
 }
 
-export const DEFAULT_MODE: ModeConfig = { mode: 'online', workdir: '', remoteHost: '' };
+export const DEFAULT_MODE: ModeConfig = { mode: 'online', workdir: '', remoteHost: '', permission: 'manual' };
 
 export const MODE_LABELS: Record<ProjectMode, string> = {
   online: '线上模式',

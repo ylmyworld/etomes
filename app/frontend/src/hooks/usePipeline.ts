@@ -534,6 +534,7 @@ export function usePipeline(onCreated?: (appId: number) => void) {
           mode: job.projectMode?.mode,
           workdir: job.projectMode?.workdir,
           remoteHost: job.projectMode?.remoteHost,
+          permission: job.projectMode?.permission,
         });
       } catch (error) {
         patchAgent(alexId, (a) => ({ ...a, failed: true }));

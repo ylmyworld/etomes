@@ -97,6 +97,7 @@ def _app_dict(app: Apps, latest_label: Optional[str] = None) -> dict[str, Any]:
         "mode": app.mode or "online",
         "workdir": app.workdir or "",
         "remoteHost": app.remote_host or "",
+        "permission": app.permission or "manual",
         "latestIteration": app.latest_iteration or 0,
         "latestLabel": latest_label or str(app.latest_iteration or 0),
         "createdAt": _iso(app.created_at),
@@ -176,6 +177,17 @@ async def get_app(app_id: int, db: AsyncSession = Depends(get_db)):
 
 
 VALID_MODES = {"online", "local", "remote"}
+VALID_PERMISSIONS = {"manual", "auto", "full"}
+
+
+def _normalize_permission(permission: Optional[str], mode: str) -> str:
+    """Local / remote projects need an explicit approval level; online projects do not use one."""
+    if mode == "online":
+        return "manual"
+    value = (permission or "manual").strip().lower()
+    if value not in VALID_PERMISSIONS:
+        raise HTTPException(status_code=400, detail="无效的权限设置")
+    return value
 
 
 def _normalize_mode(
@@ -203,6 +215,7 @@ class AppPatch(BaseModel):
     mode: Optional[str] = None
     workdir: Optional[str] = None
     remoteHost: Optional[str] = None
+    permission: Optional[str] = None
 
 
 @router.patch("/apps/{app_id}")
@@ -230,6 +243,7 @@ async def patch_app(app_id: int, body: AppPatch, db: AsyncSession = Depends(get_
         app.mode = mode
         app.workdir = workdir
         app.remote_host = host
+        app.permission = _normalize_permission(body.permission, mode)
     await db.commit()
     return {"ok": True}
 
@@ -238,6 +252,7 @@ class SwitchModeRequest(BaseModel):
     mode: str
     workdir: Optional[str] = None
     remoteHost: Optional[str] = None
+    permission: Optional[str] = None
 
 
 @router.post("/apps/{app_id}/mode")
@@ -249,6 +264,7 @@ async def switch_mode(app_id: int, body: SwitchModeRequest, db: AsyncSession = D
     app.mode = mode
     app.workdir = workdir
     app.remote_host = host
+    app.permission = _normalize_permission(body.permission, mode)
     app.updated_at = datetime.now(timezone.utc)
     await db.commit()
     latest = await _latest_version(db, app_id)
@@ -345,6 +361,7 @@ class SaveVersionRequest(BaseModel):
     mode: Optional[str] = None
     workdir: Optional[str] = None
     remoteHost: Optional[str] = None
+    permission: Optional[str] = None
 
 
 def _report_dict(r: Optional[VersionReports]) -> Optional[dict[str, Any]]:
@@ -641,6 +658,7 @@ async def save_version(body: SaveVersionRequest, db: AsyncSession = Depends(get_
             mode=mode,
             workdir=workdir,
             remote_host=remote_host,
+            permission=_normalize_permission(body.permission, mode),
         )
         db.add(app)
         await db.flush()

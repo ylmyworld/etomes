@@ -48,6 +48,9 @@
     "remote_host": {
       "type": "string",
       "format": "text"
+    },
+    "permission": {
+      "type": "string"
     }
   }
 }

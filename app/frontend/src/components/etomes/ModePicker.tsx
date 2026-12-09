@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react';
 import { Cloud, FolderOpen, FolderSearch, Server } from 'lucide-react';
 import { toast } from 'sonner';
-import { DEFAULT_MODE, type ModeConfig, type ProjectMode } from '@/lib/etomes/types';
+import { DEFAULT_MODE, PERMISSION_LABELS, type ModeConfig, type ModePermission, type ProjectMode } from '@/lib/etomes/types';
 import { cn } from '@/lib/utils';
 
 const OPTIONS: { id: ProjectMode; name: string; desc: string; icon: typeof Cloud }[] = [
@@ -18,6 +18,12 @@ const PLACEHOLDER: Record<ProjectMode, string> = {
 
 const INPUT =
   'w-full min-w-0 rounded-lg border border-et-line bg-et-card px-3 py-2 text-[12.5px] text-et-fg outline-none placeholder:text-et-subtle focus:border-brand';
+
+const PERMISSIONS: { id: ModePermission; name: string; desc: string }[] = [
+  { id: 'manual', name: '手动审批', desc: '每次读写代码目录、执行命令前都要你确认（最安全）' },
+  { id: 'auto', name: '自动审批', desc: '读取文件与写入项目目录自动放行，删除和执行命令仍需确认' },
+  { id: 'full', name: '完全访问', desc: '目录内的读写与命令执行全部自动放行，请仅在可信环境使用' },
+];
 
 export function modeError(config: ModeConfig): string | null {
   if (config.mode === 'online') return null;
@@ -134,6 +140,44 @@ export function ModePicker({ value, onChange, hideOnline = false, compact = fals
           {value.mode === 'local' && value.dirHandle && (
             <p className="text-[11px] text-alex">已选择本地目录「{value.dirHandle.name}」，切换时会把代码直接写入该目录。</p>
           )}
+          <div>
+            <span className="mb-1 block text-[11.5px] text-et-muted">
+              {value.mode === 'remote' ? '3. 操作权限' : '操作权限'}
+            </span>
+            <div className="space-y-1.5">
+              {PERMISSIONS.map((p) => {
+                const active = value.permission === p.id;
+                return (
+                  <button
+                    key={p.id}
+                    type="button"
+                    onClick={() => onChange({ ...value, permission: p.id })}
+                    className={cn(
+                      'flex w-full items-start gap-2 rounded-lg border px-3 py-2 text-left transition-colors',
+                      active
+                        ? 'border-brand bg-brand/10'
+                        : 'border-et-line bg-et-card hover:border-et-line-strong'
+                    )}
+                  >
+                    <span
+                      className={cn(
+                        'mt-0.5 grid h-3.5 w-3.5 shrink-0 place-items-center rounded-full border',
+                        active ? 'border-brand' : 'border-et-line-strong'
+                      )}
+                    >
+                      {active && <span className="h-1.5 w-1.5 rounded-full bg-brand" />}
+                    </span>
+                    <span className="min-w-0">
+                      <span className={cn('block text-[12.5px] font-medium', active ? 'text-et-fg' : 'text-et-muted')}>
+                        {p.name}
+                      </span>
+                      <span className="mt-0.5 block text-[11px] leading-4 text-et-subtle">{p.desc}</span>
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
           <input ref={fallbackRef} type="file" className="hidden" onChange={onFallback} {...{ webkitdirectory: '' }} />
         </div>
       )}
@@ -158,6 +202,9 @@ export function ModeSection({ value, onChange }: { value: ModeConfig; onChange: 
           项目模式：<span className="text-et-fg">{current.name}</span>
           {value.mode !== 'online' && value.workdir && (
             <span className="ml-1.5 font-mono text-[11px] text-et-subtle">{value.workdir}</span>
+          )}
+          {value.mode !== 'online' && (
+            <span className="ml-1.5 text-[11px] text-et-subtle">· {PERMISSION_LABELS[value.permission]}</span>
           )}
         </span>
         <span className="text-[11.5px] text-brand">{open ? '收起' : '更改'}</span>

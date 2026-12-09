@@ -21,3 +21,4 @@ class Apps(Base):
     mode: Mapped[Optional[str]] = mapped_column(String, nullable=True)
     workdir: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     remote_host: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    permission: Mapped[Optional[str]] = mapped_column(String, nullable=True)

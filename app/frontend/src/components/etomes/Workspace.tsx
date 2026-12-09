@@ -187,13 +187,16 @@ export function Workspace({ appId, initialPrompt = '' }: Props) {
   useEffect(() => {
     if (!project.appId) return;
     let cancelled = false;
-    studioApi<{ mode?: ModeConfig['mode']; workdir?: string; remoteHost?: string }>(`/apps/${project.appId}`)
+    studioApi<{ mode?: ModeConfig['mode']; workdir?: string; remoteHost?: string; permission?: ModeConfig['permission'] }>(
+      `/apps/${project.appId}`
+    )
       .then((app) => {
         if (cancelled) return;
         setAppMode({
           mode: app.mode ?? 'online',
           workdir: app.workdir ?? '',
           remoteHost: app.remoteHost ?? '',
+          permission: app.permission ?? 'manual',
         });
       })
       .catch(() => undefined);
@@ -220,6 +223,7 @@ export function Workspace({ appId, initialPrompt = '' }: Props) {
         mode: modeDraft.mode,
         workdir: modeDraft.workdir,
         remoteHost: modeDraft.remoteHost,
+        permission: modeDraft.permission,
       });
       setAppMode({ ...modeDraft, dirHandle: null });
       setModeDialogOpen(false);
