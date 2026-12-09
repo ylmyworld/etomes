@@ -32,7 +32,7 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { EXPERTS, MODES, SKILLS, type RunMode } from '@/lib/etomes/presets';
-import { ShieldCheck } from 'lucide-react';
+import { ChevronDown, ShieldCheck } from 'lucide-react';
 import {
   PERMISSION_LABELS,
   type Attachment,
@@ -372,6 +372,7 @@ export function ChatInput({
                 >
                   <ShieldCheck className="h-3.5 w-3.5" />
                   {PERMISSION_LABELS[projectMode.permission]}
+                  <ChevronDown className="h-3 w-3 text-et-subtle" />
                 </button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="start" className="w-64">
