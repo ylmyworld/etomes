@@ -361,7 +361,7 @@ export function ChatInput({
             {mode === 'plan' ? <ListChecks className="h-3.5 w-3.5" /> : <Hammer className="h-3.5 w-3.5" />}
             {mode === 'plan' ? '计划' : '构建'}
           </button>
-          {projectMode && onProjectModeChange && projectMode.mode !== 'online' && (
+          {projectMode && onProjectModeChange && (
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <button

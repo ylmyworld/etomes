@@ -181,9 +181,7 @@ VALID_PERMISSIONS = {"manual", "auto", "full"}
 
 
 def _normalize_permission(permission: Optional[str], mode: str) -> str:
-    """Local / remote projects need an explicit approval level; online projects do not use one."""
-    if mode == "online":
-        return "manual"
+    """Approval level for agent file/command operations; kept for every mode."""
     value = (permission or "manual").strip().lower()
     if value not in VALID_PERMISSIONS:
         raise HTTPException(status_code=400, detail="无效的权限设置")
