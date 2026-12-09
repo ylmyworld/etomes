@@ -1,5 +1,6 @@
-import { useState } from 'react';
-import { Cloud, FolderOpen, Server } from 'lucide-react';
+import { useRef, useState } from 'react';
+import { Cloud, FolderOpen, FolderSearch, Server } from 'lucide-react';
+import { toast } from 'sonner';
 import { DEFAULT_MODE, type ModeConfig, type ProjectMode } from '@/lib/etomes/types';
 import { cn } from '@/lib/utils';
 
@@ -15,10 +16,13 @@ const PLACEHOLDER: Record<ProjectMode, string> = {
   remote: '例如 /home/me/projects/my-app（WSL 或服务器上的路径）',
 };
 
+const INPUT =
+  'w-full min-w-0 rounded-lg border border-et-line bg-et-card px-3 py-2 text-[12.5px] text-et-fg outline-none placeholder:text-et-subtle focus:border-brand';
+
 export function modeError(config: ModeConfig): string | null {
   if (config.mode === 'online') return null;
-  if (!config.workdir.trim()) return '请填写代码目录';
   if (config.mode === 'remote' && !config.remoteHost.trim()) return '请填写服务器地址或 WSL 主机名';
+  if (!config.workdir.trim()) return '请填写或选择代码目录';
   return null;
 }
 
@@ -32,6 +36,30 @@ interface Props {
 
 export function ModePicker({ value, onChange, hideOnline = false, compact = false }: Props) {
   const options = hideOnline ? OPTIONS.filter((o) => o.id !== 'online') : OPTIONS;
+  const fallbackRef = useRef<HTMLInputElement>(null);
+
+  /** Open the system folder picker; browsers without the API fall back to a directory input. */
+  const pickDirectory = async () => {
+    const picker = (window as unknown as { showDirectoryPicker?: (o?: object) => Promise<FileSystemDirectoryHandle> })
+      .showDirectoryPicker;
+    if (!picker) {
+      fallbackRef.current?.click();
+      return;
+    }
+    try {
+      const handle = await picker({ mode: 'readwrite' });
+      onChange({ ...value, workdir: value.workdir.trim() || handle.name, dirHandle: handle });
+    } catch (error) {
+      if ((error as DOMException)?.name !== 'AbortError') toast.error('无法打开本地目录，请手动输入路径');
+    }
+  };
+
+  const onFallback = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const first = e.target.files?.[0] as (File & { webkitRelativePath?: string }) | undefined;
+    const name = first?.webkitRelativePath?.split('/')[0];
+    if (name) onChange({ ...value, workdir: value.workdir.trim() || name, dirHandle: null });
+    e.target.value = '';
+  };
   return (
     <div className="space-y-2">
       <div className={cn('grid gap-2', compact ? 'grid-cols-1' : 'sm:grid-cols-3')}>
@@ -61,20 +89,44 @@ export function ModePicker({ value, onChange, hideOnline = false, compact = fals
       </div>
       {value.mode !== 'online' && (
         <div className="space-y-2">
-          <input
-            value={value.workdir}
-            onChange={(e) => onChange({ ...value, workdir: e.target.value })}
-            placeholder={PLACEHOLDER[value.mode]}
-            className="w-full rounded-lg border border-et-line bg-et-card px-3 py-2 text-[12.5px] text-et-fg outline-none placeholder:text-et-subtle focus:border-brand"
-          />
           {value.mode === 'remote' && (
-            <input
-              value={value.remoteHost}
-              onChange={(e) => onChange({ ...value, remoteHost: e.target.value })}
-              placeholder="服务器地址或 WSL 主机名，例如 user@192.168.1.10 或 wsl://Ubuntu"
-              className="w-full rounded-lg border border-et-line bg-et-card px-3 py-2 text-[12.5px] text-et-fg outline-none placeholder:text-et-subtle focus:border-brand"
-            />
+            <label className="block">
+              <span className="mb-1 block text-[11.5px] text-et-muted">1. 远程服务器地址</span>
+              <input
+                value={value.remoteHost}
+                onChange={(e) => onChange({ ...value, remoteHost: e.target.value })}
+                placeholder="例如 user@192.168.1.10 或 wsl://Ubuntu"
+                className={INPUT}
+              />
+            </label>
           )}
+          <label className="block">
+            <span className="mb-1 block text-[11.5px] text-et-muted">
+              {value.mode === 'remote' ? '2. 服务器上的代码目录' : '本地代码目录'}
+            </span>
+            <div className="flex gap-2">
+              <input
+                value={value.workdir}
+                onChange={(e) => onChange({ ...value, workdir: e.target.value, dirHandle: null })}
+                placeholder={PLACEHOLDER[value.mode]}
+                className={INPUT}
+              />
+              {value.mode === 'local' && (
+                <button
+                  type="button"
+                  onClick={pickDirectory}
+                  className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-et-line bg-et-card px-3 text-[12px] text-et-fg hover:border-brand"
+                >
+                  <FolderSearch className="h-3.5 w-3.5" />
+                  选择目录
+                </button>
+              )}
+            </div>
+          </label>
+          {value.mode === 'local' && value.dirHandle && (
+            <p className="text-[11px] text-alex">已选择本地目录「{value.dirHandle.name}」，切换时会把代码直接写入该目录。</p>
+          )}
+          <input ref={fallbackRef} type="file" className="hidden" onChange={onFallback} {...{ webkitdirectory: '' }} />
         </div>
       )}
     </div>

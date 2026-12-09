@@ -1,6 +1,25 @@
 import JSZip from 'jszip';
 import type { ProjectFile } from './types';
 
+interface WritableHandle {
+  createWritable: () => Promise<{ write: (data: string) => Promise<void>; close: () => Promise<void> }>;
+}
+
+/** Write project files into a user-picked local directory, creating sub-folders as needed. */
+export async function writeToDirectory(root: FileSystemDirectoryHandle, files: ProjectFile[]): Promise<void> {
+  for (const file of files) {
+    const parts = file.path.split('/').filter(Boolean);
+    const name = parts.pop();
+    if (!name) continue;
+    let dir = root;
+    for (const part of parts) dir = await dir.getDirectoryHandle(part, { create: true });
+    const handle = (await dir.getFileHandle(name, { create: true })) as unknown as WritableHandle;
+    const writable = await handle.createWritable();
+    await writable.write(file.content);
+    await writable.close();
+  }
+}
+
 function triggerDownload(blob: Blob, filename: string): void {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');

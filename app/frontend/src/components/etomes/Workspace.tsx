@@ -43,7 +43,7 @@ import {
 } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { FolderCog } from 'lucide-react';
-import { exportZip } from '@/lib/etomes/files';
+import { exportZip, writeToDirectory } from '@/lib/etomes/files';
 import { DEFAULT_MODE, MODE_LABELS, type ModeConfig } from '@/lib/etomes/types';
 import { AppSidebar, Logo } from './AppSidebar';
 import { ChatInput } from './ChatInput';
@@ -221,8 +221,17 @@ export function Workspace({ appId, initialPrompt = '' }: Props) {
         workdir: modeDraft.workdir,
         remoteHost: modeDraft.remoteHost,
       });
-      setAppMode(modeDraft);
+      setAppMode({ ...modeDraft, dirHandle: null });
       setModeDialogOpen(false);
+      if (modeDraft.mode === 'local' && modeDraft.dirHandle && res.files.length) {
+        try {
+          await writeToDirectory(modeDraft.dirHandle, res.files);
+          toast.success(`已切换为本地模式，${res.files.length} 个文件已写入「${modeDraft.dirHandle.name}」`);
+          return;
+        } catch (error) {
+          toast.error(`写入本地目录失败，改为导出代码包：${errorMessage(error)}`);
+        }
+      }
       if (modeDraft.mode !== 'online' && res.files.length) {
         await exportZip(title || '项目代码', res.files);
         toast.success(`已切换为${MODE_LABELS[modeDraft.mode]}，代码包已导出，请解压到 ${modeDraft.workdir}`);

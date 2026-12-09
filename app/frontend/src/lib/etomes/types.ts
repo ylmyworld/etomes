@@ -49,6 +49,8 @@ export interface ModeConfig {
   mode: ProjectMode;
   workdir: string;
   remoteHost: string;
+  /** Browser directory handle picked in local mode; lets us write files directly. Not persisted. */
+  dirHandle?: FileSystemDirectoryHandle | null;
 }
 
 export const DEFAULT_MODE: ModeConfig = { mode: 'online', workdir: '', remoteHost: '' };
