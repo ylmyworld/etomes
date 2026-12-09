@@ -44,7 +44,7 @@ import {
 import { Button } from '@/components/ui/button';
 import { FolderCog } from 'lucide-react';
 import { exportZip, writeToDirectory } from '@/lib/etomes/files';
-import { DEFAULT_MODE, MODE_LABELS, type ModeConfig } from '@/lib/etomes/types';
+import { DEFAULT_MODE, MODE_LABELS, PERMISSION_LABELS, type ModeConfig } from '@/lib/etomes/types';
 import { AppSidebar, Logo } from './AppSidebar';
 import { ChatInput } from './ChatInput';
 import { CodeView } from './CodeView';
@@ -239,6 +239,23 @@ export function Workspace({ appId, initialPrompt = '' }: Props) {
   useEffect(() => {
     if (chatWidth) localStorage.setItem(CHAT_WIDTH_KEY, String(chatWidth));
   }, [chatWidth]);
+
+  /** Persist a permission change made from the chat toolbar of an existing project. */
+  const updatePermission = (next: ModeConfig) => {
+    if (next.permission === appMode.permission) return;
+    setAppMode(next);
+    studioApi(`/apps/${project.appId}`, 'PATCH', {
+      mode: next.mode,
+      workdir: next.workdir,
+      remoteHost: next.remoteHost,
+      permission: next.permission,
+    })
+      .then(() => toast.success(`操作权限已改为${PERMISSION_LABELS[next.permission]}`))
+      .catch((error) => {
+        setAppMode(appMode);
+        toast.error(errorMessage(error));
+      });
+  };
 
   const openModeDialog = () => {
     setModeDraft(appMode.mode === 'online' ? { ...appMode, mode: 'local' } : appMode);
@@ -565,6 +582,8 @@ export function Workspace({ appId, initialPrompt = '' }: Props) {
                 initialValue={initialPrompt}
                 onSubmit={(req) => run({ ...req, projectMode })}
                 onStop={stop}
+                projectMode={projectMode}
+                onProjectModeChange={setProjectMode}
               />
             </div>
             <div className="mt-5 flex max-w-[720px] flex-wrap justify-center gap-2">
@@ -626,6 +645,8 @@ export function Workspace({ appId, initialPrompt = '' }: Props) {
                   onClearContexts={() => setContexts([])}
                   onSubmit={run}
                   onStop={stop}
+                  projectMode={appMode}
+                  onProjectModeChange={updatePermission}
                 />
               </div>
             </section>

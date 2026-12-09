@@ -32,7 +32,22 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { EXPERTS, MODES, SKILLS, type RunMode } from '@/lib/etomes/presets';
-import type { Attachment, ProjectFile, PromptContext, RunRequest } from '@/lib/etomes/types';
+import { ShieldCheck } from 'lucide-react';
+import {
+  PERMISSION_LABELS,
+  type Attachment,
+  type ModeConfig,
+  type ModePermission,
+  type ProjectFile,
+  type PromptContext,
+  type RunRequest,
+} from '@/lib/etomes/types';
+
+const PERMISSION_OPTIONS: { id: ModePermission; name: string; desc: string }[] = [
+  { id: 'manual', name: '手动审批', desc: '每次读写代码目录、执行命令前都要你确认（最安全）' },
+  { id: 'auto', name: '自动审批', desc: '读取文件与写入项目目录自动放行，删除和执行命令仍需确认' },
+  { id: 'full', name: '完全访问', desc: '目录内的读写与命令执行全部自动放行，请仅在可信环境使用' },
+];
 import { cn } from '@/lib/utils';
 import { ConnectorsDialog } from './ConnectorsDialog';
 
@@ -74,6 +89,9 @@ interface Props {
   onClearContexts?: () => void;
   onSubmit: (req: RunRequest) => void;
   onStop: () => void;
+  /** Current project mode; when provided, the permission control is shown in the toolbar. */
+  projectMode?: ModeConfig;
+  onProjectModeChange?: (next: ModeConfig) => void;
 }
 
 export function ChatInput({
@@ -86,6 +104,8 @@ export function ChatInput({
   onClearContexts,
   onSubmit,
   onStop,
+  projectMode,
+  onProjectModeChange,
 }: Props) {
   const [text, setText] = useState(initialValue);
   const [references, setReferences] = useState<string[]>([]);
@@ -341,6 +361,36 @@ export function ChatInput({
             {mode === 'plan' ? <ListChecks className="h-3.5 w-3.5" /> : <Hammer className="h-3.5 w-3.5" />}
             {mode === 'plan' ? '计划' : '构建'}
           </button>
+          {projectMode && onProjectModeChange && projectMode.mode !== 'online' && (
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <button
+                  type="button"
+                  disabled={running}
+                  title={`操作权限：${PERMISSION_LABELS[projectMode.permission]}`}
+                  className="inline-flex h-8 items-center gap-1 rounded-lg px-2 text-[12px] text-et-muted transition-colors hover:bg-et-elev hover:text-et-fg disabled:opacity-40"
+                >
+                  <ShieldCheck className="h-3.5 w-3.5" />
+                  {PERMISSION_LABELS[projectMode.permission]}
+                </button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="start" className="w-64">
+                {PERMISSION_OPTIONS.map((p) => (
+                  <DropdownMenuCheckboxItem
+                    key={p.id}
+                    checked={projectMode.permission === p.id}
+                    onCheckedChange={() => onProjectModeChange({ ...projectMode, permission: p.id })}
+                    className="items-start"
+                  >
+                    <div>
+                      <div className="text-[13px]">{p.name}</div>
+                      <div className="text-[11px] text-muted-foreground">{p.desc}</div>
+                    </div>
+                  </DropdownMenuCheckboxItem>
+                ))}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          )}
           {expertMeta && (
             <span className="inline-flex h-7 items-center gap-1 rounded-full bg-brand/10 px-2 text-[11.5px] text-brand">
               <GraduationCap className="h-3 w-3" />
