@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react';
-import { Cloud, FolderOpen, FolderSearch, Server } from 'lucide-react';
+import { Cloud, FolderOpen, FolderSearch, Loader2, PlugZap, Server } from 'lucide-react';
+import { checkAgent } from '@/lib/etomes/remoteAgent';
 import { toast } from 'sonner';
 import { DEFAULT_MODE, PERMISSION_LABELS, type ModeConfig, type ModePermission, type ProjectMode } from '@/lib/etomes/types';
 import { cn } from '@/lib/utils';
@@ -29,6 +30,9 @@ export function modeError(config: ModeConfig): string | null {
   if (config.mode === 'online') return null;
   if (config.mode === 'remote' && !config.remoteHost.trim()) return '请填写服务器地址或 WSL 主机名';
   if (!config.workdir.trim()) return '请填写或选择代码目录';
+  if (config.mode === 'remote' && (!config.agentUrl?.trim() || !config.agentToken?.trim())) {
+    return '请填写同步代理地址和访问令牌';
+  }
   return null;
 }
 
@@ -137,6 +141,7 @@ export function ModePicker({ value, onChange, hideOnline = false, compact = fals
               )}
             </div>
           </label>
+          {value.mode === 'remote' && <AgentFields value={value} onChange={onChange} />}
           {value.mode === 'local' && value.dirHandle && (
             <p className="text-[11px] text-alex">已选择本地目录「{value.dirHandle.name}」，切换时会把代码直接写入该目录。</p>
           )}
@@ -181,6 +186,63 @@ export function ModePicker({ value, onChange, hideOnline = false, compact = fals
           <input ref={fallbackRef} type="file" className="hidden" onChange={onFallback} {...{ webkitdirectory: '' }} />
         </div>
       )}
+    </div>
+  );
+}
+
+/** Sync-agent connection for remote mode, with a connectivity / token / directory check. */
+function AgentFields({ value, onChange }: { value: ModeConfig; onChange: (next: ModeConfig) => void }) {
+  const [status, setStatus] = useState<{ ok: boolean; text: string } | null>(null);
+  const [checking, setChecking] = useState(false);
+  const test = async () => {
+    setChecking(true);
+    setStatus(null);
+    try {
+      const h = await checkAgent({ url: value.agentUrl ?? '', token: value.agentToken ?? '' }, value.workdir);
+      setStatus({
+        ok: true,
+        text: `连接成功：代理 v${h.version}，目录 ${h.root}${h.readOnly ? '（只读）' : ''}${!h.allowDelete ? '（禁止删除）' : ''}`,
+      });
+    } catch (error) {
+      setStatus({ ok: false, text: (error as Error).message });
+    } finally {
+      setChecking(false);
+    }
+  };
+  return (
+    <div className="space-y-2 rounded-lg border border-dashed border-et-line p-2.5">
+      <p className="text-[11px] leading-4 text-et-subtle">
+        在服务器或 WSL 中运行同步代理：
+        <code className="mx-1 rounded bg-et-soft px-1 font-mono">node etomes-agent.mjs --root 目录</code>
+        ，再用 <code className="mx-1 rounded bg-et-soft px-1 font-mono">ssh -L 7788:127.0.0.1:7788 服务器</code>
+        转发端口（WSL 可直接用 localhost）。
+      </p>
+      <input
+        value={value.agentUrl ?? ''}
+        onChange={(e) => onChange({ ...value, agentUrl: e.target.value })}
+        placeholder="同步代理地址，例如 http://127.0.0.1:7788"
+        className={INPUT}
+      />
+      <div className="flex gap-2">
+        <input
+          type="password"
+          value={value.agentToken ?? ''}
+          onChange={(e) => onChange({ ...value, agentToken: e.target.value })}
+          placeholder="代理启动时输出的访问令牌"
+          autoComplete="off"
+          className={INPUT}
+        />
+        <button
+          type="button"
+          onClick={test}
+          disabled={checking}
+          className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-et-line bg-et-card px-3 text-[12px] text-et-fg hover:border-brand disabled:opacity-50"
+        >
+          {checking ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <PlugZap className="h-3.5 w-3.5" />}
+          测试连接
+        </button>
+      </div>
+      {status && <p className={cn('text-[11px]', status.ok ? 'text-alex' : 'text-danger')}>{status.text}</p>}
     </div>
   );
 }

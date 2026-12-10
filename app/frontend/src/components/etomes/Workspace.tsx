@@ -20,6 +20,14 @@ import { toast } from 'sonner';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { usePipeline, type LocalBridge } from '@/hooks/usePipeline';
 import { ensureAccess, loadDirHandle, readDirectory, saveDirHandle, syncDirectory } from '@/lib/etomes/localDir';
+import {
+  checkAgent,
+  loadAgentConfig,
+  readRemote,
+  saveAgentConfig,
+  writeRemote,
+  type AgentConfig,
+} from '@/lib/etomes/remoteAgent';
 import { copyText } from '@/lib/etomes/clipboard';
 import { errorMessage, studioApi } from '@/lib/etomes/api';
 import { HERO_EXAMPLES } from '@/lib/etomes/templates';
@@ -141,12 +149,22 @@ interface Props {
   initialPrompt?: string;
 }
 
+function agentOf(mode: ModeConfig): AgentConfig | null {
+  if (mode.mode !== 'remote' || !mode.agentUrl?.trim() || !mode.agentToken?.trim()) return null;
+  return { url: mode.agentUrl, token: mode.agentToken };
+}
+
 export function Workspace({ appId, initialPrompt = '' }: Props) {
   const dirRef = useRef<FileSystemDirectoryHandle | null>(null);
   const modeRef = useRef<ModeConfig>(DEFAULT_MODE);
   const localBridge = useMemo<LocalBridge>(
     () => ({
       read: async () => {
+        const cfg = agentOf(modeRef.current);
+        if (cfg) {
+          await checkAgent(cfg, modeRef.current.workdir);
+          return readRemote(cfg);
+        }
         const handle = dirRef.current;
         if (modeRef.current.mode !== 'local' || !handle) return null;
         if (!(await ensureAccess(handle))) throw new Error('未获得本地目录的读写授权');
@@ -154,6 +172,23 @@ export function Workspace({ appId, initialPrompt = '' }: Props) {
       },
       write: async (savedAppId, files, removed) => {
         const mode = modeRef.current;
+        const cfg = agentOf(mode);
+        if (cfg) {
+          const target = `${mode.remoteHost}:${mode.workdir}`;
+          if (mode.permission === 'manual' && !window.confirm(`Alex 将把 ${files.length} 个文件写入远程目录 ${target}，是否允许？`)) {
+            toast.info('已拒绝写入远程目录，本次改动只保存在平台版本中');
+            return;
+          }
+          const allowDelete =
+            !removed.length ||
+            mode.permission === 'full' ||
+            window.confirm(`本次改动会删除远程文件：\n${removed.join('\n')}\n是否允许删除？`);
+          await checkAgent(cfg, mode.workdir);
+          const res = await writeRemote(cfg, files, allowDelete ? removed : []);
+          saveAgentConfig(savedAppId, cfg);
+          toast.success(`已写入远程目录 ${target}：${res.written} 个文件${res.removed ? `，删除 ${res.removed} 个` : ''}`);
+          return;
+        }
         const handle = dirRef.current ?? mode.dirHandle ?? null;
         if (mode.mode !== 'local' || !handle) return;
         const writeOk =
@@ -253,11 +288,14 @@ export function Workspace({ appId, initialPrompt = '' }: Props) {
     )
       .then((app) => {
         if (cancelled) return;
+        const agent = loadAgentConfig(project.appId!);
         setAppMode({
           mode: app.mode ?? 'online',
           workdir: app.workdir ?? '',
           remoteHost: app.remoteHost ?? '',
           permission: app.permission ?? 'manual',
+          agentUrl: agent?.url,
+          agentToken: agent?.token,
         });
       })
       .catch(() => undefined);
@@ -366,6 +404,7 @@ export function Workspace({ appId, initialPrompt = '' }: Props) {
         permission: modeDraft.permission,
       });
       setAppMode({ ...modeDraft, dirHandle: null });
+      if (agentOf(modeDraft)) saveAgentConfig(project.appId!, agentOf(modeDraft)!);
       setModeDialogOpen(false);
       if (modeDraft.mode === 'local' && modeDraft.dirHandle && res.files.length) {
         try {
@@ -376,6 +415,18 @@ export function Workspace({ appId, initialPrompt = '' }: Props) {
           return;
         } catch (error) {
           toast.error(`写入本地目录失败，改为导出代码包：${errorMessage(error)}`);
+        }
+      }
+      const remoteCfg = agentOf(modeDraft);
+      if (remoteCfg && res.files.length) {
+        try {
+          await checkAgent(remoteCfg, modeDraft.workdir);
+          const out = await writeRemote(remoteCfg, res.files);
+          saveAgentConfig(project.appId!, remoteCfg);
+          toast.success(`已切换为远程模式，${out.written} 个文件已写入 ${modeDraft.remoteHost}:${modeDraft.workdir}`);
+          return;
+        } catch (error) {
+          toast.error(`写入远程目录失败，改为导出代码包：${errorMessage(error)}`);
         }
       }
       if (modeDraft.mode !== 'online' && res.files.length) {

@@ -6,6 +6,7 @@
     "build": "npm run embed:wasm && vite build",
     "embed:wasm": "node scripts/embed-esbuild-wasm.mjs",
     "verify:preview": "node scripts/verify-preview-engine.mjs",
+    "test:agent": "node --test remote-agent/etomes-agent.test.mjs",
     "lint": "eslint --quiet ./src",
     "preview": "vite preview",
     "postinstall": "echo 'Dependencies installed successfully'"

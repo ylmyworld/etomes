@@ -59,6 +59,9 @@ export interface ModeConfig {
   workdir: string;
   remoteHost: string;
   permission: ModePermission;
+  /** Remote sync agent connection (browser-only, never sent to the backend). */
+  agentUrl?: string;
+  agentToken?: string;
   /** Browser directory handle picked in local mode; lets us write files directly. Not persisted. */
   dirHandle?: FileSystemDirectoryHandle | null;
 }
