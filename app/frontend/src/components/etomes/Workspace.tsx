@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   AlertTriangle,
@@ -18,7 +18,8 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
-import { usePipeline } from '@/hooks/usePipeline';
+import { usePipeline, type LocalBridge } from '@/hooks/usePipeline';
+import { ensureAccess, loadDirHandle, readDirectory, saveDirHandle, syncDirectory } from '@/lib/etomes/localDir';
 import { copyText } from '@/lib/etomes/clipboard';
 import { errorMessage, studioApi } from '@/lib/etomes/api';
 import { HERO_EXAMPLES } from '@/lib/etomes/templates';
@@ -141,6 +142,42 @@ interface Props {
 }
 
 export function Workspace({ appId, initialPrompt = '' }: Props) {
+  const dirRef = useRef<FileSystemDirectoryHandle | null>(null);
+  const modeRef = useRef<ModeConfig>(DEFAULT_MODE);
+  const localBridge = useMemo<LocalBridge>(
+    () => ({
+      read: async () => {
+        const handle = dirRef.current;
+        if (modeRef.current.mode !== 'local' || !handle) return null;
+        if (!(await ensureAccess(handle))) throw new Error('未获得本地目录的读写授权');
+        return readDirectory(handle);
+      },
+      write: async (savedAppId, files, removed) => {
+        const mode = modeRef.current;
+        const handle = dirRef.current ?? mode.dirHandle ?? null;
+        if (mode.mode !== 'local' || !handle) return;
+        const writeOk =
+          mode.permission !== 'manual' ||
+          window.confirm(`Alex 将把 ${files.length} 个文件写入本地目录「${handle.name}」，是否允许？`);
+        if (!writeOk) {
+          toast.info('已拒绝写入本地目录，本次改动只保存在平台版本中');
+          return;
+        }
+        const deleteOk =
+          !removed.length ||
+          mode.permission === 'full' ||
+          window.confirm(`本次改动会删除本地文件：\n${removed.join('\n')}\n是否允许删除？`);
+        if (!(await ensureAccess(handle))) throw new Error('未获得本地目录的读写授权');
+        const res = await syncDirectory(handle, files, deleteOk ? removed : []);
+        dirRef.current = handle;
+        await saveDirHandle(savedAppId, handle);
+        toast.success(
+          `已写入本地目录「${handle.name}」：${res.written} 个文件${res.removed ? `，删除 ${res.removed} 个` : ''}`
+        );
+      },
+    }),
+    []
+  );
   const {
     items,
     project,
@@ -160,7 +197,7 @@ export function Workspace({ appId, initialPrompt = '' }: Props) {
     rate,
   } = usePipeline((id) => {
     window.history.replaceState(window.history.state, '', `/studio/${id}`);
-  });
+  }, localBridge);
   const [tab, setTab] = useState<'preview' | 'code'>('preview');
   const [historyOpen, setHistoryOpen] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -189,6 +226,19 @@ export function Workspace({ appId, initialPrompt = '' }: Props) {
   const runningRef = useRef(running);
   runningRef.current = running;
   const healExhausted = healAttempts >= MAX_HEAL_ATTEMPTS;
+  modeRef.current = project.appId ? appMode : projectMode;
+
+  useEffect(() => {
+    dirRef.current = null;
+    if (!project.appId) return;
+    let cancelled = false;
+    loadDirHandle(project.appId).then((h) => {
+      if (!cancelled && h) dirRef.current = h;
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [project.appId]);
 
   useEffect(() => {
     if (appId) load(appId);
@@ -320,6 +370,8 @@ export function Workspace({ appId, initialPrompt = '' }: Props) {
       if (modeDraft.mode === 'local' && modeDraft.dirHandle && res.files.length) {
         try {
           await writeToDirectory(modeDraft.dirHandle, res.files);
+          dirRef.current = modeDraft.dirHandle;
+          await saveDirHandle(project.appId!, modeDraft.dirHandle);
           toast.success(`已切换为本地模式，${res.files.length} 个文件已写入「${modeDraft.dirHandle.name}」`);
           return;
         } catch (error) {

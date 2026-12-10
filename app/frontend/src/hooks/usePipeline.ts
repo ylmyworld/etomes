@@ -149,7 +149,15 @@ function timelineFromVersions(versions: VersionMeta[]): TimelineItem[] {
   return items;
 }
 
-export function usePipeline(onCreated?: (appId: number) => void) {
+/** Optional bridge to a real code directory (local mode): read before iterating, write after saving. */
+export interface LocalBridge {
+  read: () => Promise<ProjectFile[] | null>;
+  write: (appId: number, files: ProjectFile[], removed: string[]) => Promise<void>;
+}
+
+export function usePipeline(onCreated?: (appId: number) => void, local?: LocalBridge) {
+  const localRef = useRef(local);
+  localRef.current = local;
   const [items, setItems] = useState<TimelineItem[]>([]);
   const [project, setProject] = useState<ProjectState>(EMPTY_PROJECT);
   const [running, setRunning] = useState(false);
@@ -541,10 +549,19 @@ export function usePipeline(onCreated?: (appId: number) => void) {
         throw new Error(`工程校验未通过，本轮未保存版本：${errorMessage(error)}`);
       }
       const { app, version } = saved;
+      const previousPaths = job.appId === null ? [] : projectRef.current.files.map((f) => f.path);
       addStep(alexId, { type: 'tool', text: 'write_file', detail: `${version.files.length} 个文件已写入 v${version.label}` });
       addStep(alexId, { type: 'tool', text: 'render_preview', detail: `构建预览 v${version.label}` });
       applySaved(saved, usage);
       if (job.appId === null) onCreatedRef.current?.(app.id);
+      if (localRef.current) {
+        const removed = previousPaths.filter((p) => !version.files.some((f) => f.path === p));
+        try {
+          await localRef.current.write(app.id, version.files, removed);
+        } catch (error) {
+          addStep(alexId, { type: 'warning', text: `写入本地目录失败：${errorMessage(error)}` });
+        }
+      }
     },
     [addStep, applySaved, patchAgent]
   );
@@ -704,8 +721,20 @@ export function usePipeline(onCreated?: (appId: number) => void) {
           'alex',
           isIterate ? '读取当前完整工程与修改要求' : buildMode ? '直接阅读用户需求' : '阅读 Mike 的产品 brief'
         );
+        let baseFiles = current.files;
+        if (isIterate && localRef.current) {
+          try {
+            const disk = await localRef.current.read();
+            if (disk?.length) {
+              baseFiles = disk;
+              activity(`已从本地目录读取 ${disk.length} 个文件，Alex 将基于磁盘上的真实代码修改`);
+            }
+          } catch (error) {
+            activity(`读取本地目录失败，改用平台保存的代码：${errorMessage(error)}`);
+          }
+        }
         const messages = isIterate
-          ? buildAlexIterateMessages({ prompt: aiPrompt, brief, attachments, memory, references, files: current.files })
+          ? buildAlexIterateMessages({ prompt: aiPrompt, brief, attachments, memory, references, files: baseFiles })
           : buildMode
             ? buildAlexBuildMessages(aiPrompt, attachments)
             : buildAlexNewMessages(aiPrompt, brief ?? fallbackBrief(prompt), attachments, userRevised);
